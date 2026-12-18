@@ -106,14 +106,17 @@ class VaultFingerprints(DomainModel):
             raise ContractError("fingerprints JSON does not match schema") from exc
         return loaded
 
-    def save(self, path: Path) -> None:
-        validate_fs_path(path)
+    def to_json(self) -> str:
         payload = self.model_dump(mode="json")
         _assert_no_raw_text_payload(payload)
         data = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
         if len(data.encode("utf-8")) > MAX_INPUT_BYTES:
             raise ContractError("fingerprints JSON exceeds size limit")
-        path.write_text(data, encoding="utf-8")
+        return data
+
+    def save(self, path: Path) -> None:
+        validate_fs_path(path)
+        path.write_text(self.to_json(), encoding="utf-8")
 
 
 def normalize_text(text: str) -> str:

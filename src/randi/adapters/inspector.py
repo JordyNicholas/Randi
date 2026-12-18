@@ -60,6 +60,7 @@ _DEV_NULL = "/dev/null"
 _DIFF_GIT = re.compile(r"^diff --git (.+)$")
 _PLUS_HEADER = re.compile(r"^\+\+\+ (.+)$")
 _MINUS_HEADER = re.compile(r"^--- (.+)$")
+_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 _HOLD_MSG = "holdout vault fingerprint match"
 _CANARY_MSG = "canary vault fingerprint match"
@@ -160,12 +161,29 @@ def classify_origin(path: str) -> ChangeOrigin:
 
 
 def parse_unified_diff(diff_text: str) -> dict[str, tuple[str, ...]]:
-    """Extract repo-relative paths and added lines. Fail-closed on bad paths."""
+    """Extract repo-relative paths and added lines. Fail-closed on bad paths.
+
+    File headers (`diff --git`, `--- `, `+++ `, `@@ `) are parsed only outside
+    a hunk. Inside a hunk, `+++...` / `---...` are body lines so a payload
+    like `++ /dev/null` cannot reset the current path and drop later adds.
+    """
     if "\x00" in diff_text:
         raise ContractError("diff contains a null byte")
     added: dict[str, list[str]] = defaultdict(list)
     current: str | None = None
+    old_remaining = 0
+    new_remaining = 0
     for raw_line in diff_text.splitlines():
+        in_hunk = old_remaining > 0 or new_remaining > 0
+        if in_hunk:
+            old_remaining, new_remaining = _consume_hunk_line(
+                raw_line,
+                current=current,
+                added=added,
+                old_remaining=old_remaining,
+                new_remaining=new_remaining,
+            )
+            continue
         git_match = _DIFF_GIT.match(raw_line)
         if git_match is not None:
             current = None
@@ -181,11 +199,55 @@ def parse_unified_diff(diff_text: str) -> dict[str, tuple[str, ...]]:
             _register_diff_path(added, path)
             current = path
             continue
+        hunk = _HUNK_HEADER.match(raw_line)
+        if hunk is not None:
+            old_remaining = _hunk_count(hunk.group(2))
+            new_remaining = _hunk_count(hunk.group(4))
+            continue
         if raw_line.startswith("+") and not raw_line.startswith("+++"):
-            if current is None:
-                continue
-            added[current].append(raw_line[1:])
+            raise ContractError("diff has an added line outside a hunk")
+        if raw_line.startswith("-") and not raw_line.startswith("---"):
+            raise ContractError("diff has a removed line outside a hunk")
+        if raw_line.startswith(" "):
+            raise ContractError("diff has a context line outside a hunk")
+    if old_remaining > 0 or new_remaining > 0:
+        raise ContractError("diff hunk ended before all lines were consumed")
     return {path: tuple(lines) for path, lines in added.items()}
+
+
+def _hunk_count(raw: str | None) -> int:
+    """Omitted unified-diff counts default to 1; `,0` is 0."""
+    if raw is None:
+        return 1
+    return int(raw)
+
+
+def _consume_hunk_line(
+    raw_line: str,
+    *,
+    current: str | None,
+    added: dict[str, list[str]],
+    old_remaining: int,
+    new_remaining: int,
+) -> tuple[int, int]:
+    if raw_line.startswith("\\"):
+        return old_remaining, new_remaining
+    if raw_line.startswith("+"):
+        if new_remaining <= 0:
+            raise ContractError("diff hunk has an unexpected added line")
+        if current is None:
+            raise ContractError("diff hunk is missing a file path")
+        added[current].append(raw_line[1:])
+        return old_remaining, new_remaining - 1
+    if raw_line.startswith("-"):
+        if old_remaining <= 0:
+            raise ContractError("diff hunk has an unexpected removed line")
+        return old_remaining - 1, new_remaining
+    if raw_line.startswith(" ") or raw_line == "":
+        if old_remaining <= 0 or new_remaining <= 0:
+            raise ContractError("diff hunk has an unexpected context line")
+        return old_remaining - 1, new_remaining - 1
+    raise ContractError("diff hunk has a malformed line")
 
 
 def load_changed_paths(path: Path) -> tuple[str, ...]:

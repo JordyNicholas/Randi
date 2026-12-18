@@ -62,16 +62,14 @@ def run_fingerprint(args: argparse.Namespace) -> int:
         fingerprints = build_vault_fingerprints(
             records, key, shingle_size=args.shingle_size
         )
-        output = Path(args.output)
-        fingerprints.save(output)
-        serialized = output.read_text(encoding="utf-8")
+        serialized = fingerprints.to_json()
         texts = [text for _split, text in records]
         if leak_substrings_in_output(texts, serialized):
-            output.unlink(missing_ok=True)
             raise ContractError("fingerprint output contained source text; refused")
         if '"text"' in serialized or "case_id" in serialized:
-            output.unlink(missing_ok=True)
             raise ContractError("fingerprint output contained forbidden fields")
+        output = Path(args.output)
+        fingerprints.save(output)
     except (ContractError, ValidationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

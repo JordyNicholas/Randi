@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -249,6 +250,46 @@ def _deepeval_row(
             "trial": 0,
         },
     }
+
+
+def test_fingerprint_leak_check_does_not_write_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "phrases.jsonl"
+    source.write_text(
+        json.dumps({"split": "holdout", "text": HOLDOUT_TEXT}) + "\n",
+        encoding="utf-8",
+    )
+    dest = tmp_path / "fps.json"
+    monkeypatch.setenv("RANDI_HMAC_KEY", KEY)
+
+    def _always_leak(_texts: Iterable[str], _serialized: str) -> bool:
+        return True
+
+    monkeypatch.setattr(
+        "randi.cli.fingerprint.leak_substrings_in_output",
+        _always_leak,
+    )
+    saved: list[Path] = []
+
+    def _capture_save(self: VaultFingerprints, path: Path) -> None:
+        saved.append(path)
+
+    monkeypatch.setattr(VaultFingerprints, "save", _capture_save)
+    code = main(
+        [
+            "fingerprint",
+            "--input",
+            str(source),
+            "--output",
+            str(dest),
+            "--hmac-key-env",
+            "RANDI_HMAC_KEY",
+        ]
+    )
+    assert code == 2
+    assert dest not in saved
+    assert not dest.exists()
 
 
 def test_fingerprint_help_on_root(capsys: pytest.CaptureFixture[str]) -> None:

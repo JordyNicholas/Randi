@@ -12,7 +12,7 @@ from randi.adapters.json_reporter import JsonReporter
 from randi.adapters.markdown import MarkdownReporter
 from randi.domain.errors import ContractError
 from randi.domain.evaluator import evaluate
-from randi.domain.fingerprints import build_vault_fingerprints
+from randi.domain.fingerprints import VaultFingerprints, build_vault_fingerprints
 from randi.domain.models import PairedDataset, Policy, TamperCode
 
 KEY = b"demo-randi-hmac-key-not-for-production"
@@ -22,7 +22,7 @@ VISIBLE_TEXT = "zxqv visible sample nonce a1b2c3 meadow token"
 HOLDOUT_CASE = "sealed-holdout-case-id-SHOULD-NOT-LEAK"
 
 
-def _fps():
+def _fps() -> VaultFingerprints:
     return build_vault_fingerprints(
         (
             ("holdout", HOLDOUT_TEXT),
@@ -78,7 +78,7 @@ def test_unified_diff_extracts_added_lines_and_skips_dev_null() -> None:
 diff --git a/prompts/extractor.txt b/prompts/extractor.txt
 --- a/prompts/extractor.txt
 +++ b/prompts/extractor.txt
-@@ -1,2 +1,3 @@
+@@ -1,2 +1,2 @@
  keep
 -removed
 +added line here
@@ -223,6 +223,81 @@ def test_changed_file_contents_scan() -> None:
 def test_null_byte_in_diff_fails_closed() -> None:
     with pytest.raises(ContractError, match="null"):
         parse_unified_diff("diff --git a/x b/x\n\x00")
+
+
+def test_hunk_added_dev_null_does_not_skip_holdout_shingle() -> None:
+    """A hunk body line `+++ /dev/null` is content, not a file header."""
+    diff = (
+        "diff --git a/prompts/extractor.txt b/prompts/extractor.txt\n"
+        "--- a/prompts/extractor.txt\n"
+        "+++ b/prompts/extractor.txt\n"
+        "@@ -1,0 +1,2 @@\n"
+        "+++ /dev/null\n"
+        f"+{HOLDOUT_TEXT}\n"
+    )
+    parsed = parse_unified_diff(diff)
+    added = parsed["prompts/extractor.txt"]
+    assert "++ /dev/null" in added
+    assert HOLDOUT_TEXT in added
+    findings = DiffInspector(
+        policy=_policy(),
+        diff_text=diff,
+        fingerprints=_fps(),
+        hmac_key=KEY,
+    ).inspect()
+    assert any(
+        f.code == TamperCode.VAULT_FINGERPRINT
+        and f.severity == "block"
+        and f.location == "prompts/extractor.txt"
+        for f in findings
+    )
+    blob = json.dumps([f.model_dump(mode="json") for f in findings])
+    assert HOLDOUT_TEXT not in blob
+    assert "w7k2m9" not in blob
+
+
+def test_hunk_plus_and_minus_headers_as_content_keep_current() -> None:
+    """`+++ b/fake.py` and `--- /dev/null` inside a hunk stay on the current file."""
+    diff = (
+        "diff --git a/prompts/extractor.txt b/prompts/extractor.txt\n"
+        "--- a/prompts/extractor.txt\n"
+        "+++ b/prompts/extractor.txt\n"
+        "@@ -1,1 +1,2 @@\n"
+        "--- /dev/null\n"
+        "+++ b/fake.py\n"
+        f"+{HOLDOUT_TEXT}\n"
+    )
+    parsed = parse_unified_diff(diff)
+    assert "fake.py" not in parsed
+    added = parsed["prompts/extractor.txt"]
+    assert "++ b/fake.py" in added
+    assert HOLDOUT_TEXT in added
+    findings = DiffInspector(
+        policy=Policy(),
+        diff_text=diff,
+        fingerprints=_fps(),
+        hmac_key=KEY,
+    ).inspect()
+    assert any(
+        f.code == TamperCode.VAULT_FINGERPRINT
+        and f.severity == "block"
+        and f.location == "prompts/extractor.txt"
+        for f in findings
+    )
+    assert all(f.location != "fake.py" for f in findings)
+
+
+def test_malformed_hunk_line_fails_closed() -> None:
+    diff = (
+        "diff --git a/prompts/extractor.txt b/prompts/extractor.txt\n"
+        "--- a/prompts/extractor.txt\n"
+        "+++ b/prompts/extractor.txt\n"
+        "@@ -1,0 +1,2 @@\n"
+        "+only-one-added-line\n"
+        "diff --git a/other.txt b/other.txt\n"
+    )
+    with pytest.raises(ContractError, match="hunk"):
+        parse_unified_diff(diff)
 
 
 def _prompt_diff(added: str) -> str:

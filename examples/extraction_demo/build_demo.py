@@ -148,7 +148,7 @@ def main() -> None:
         "diff --git a/prompts/extractor.txt b/prompts/extractor.txt\n"
         "--- a/prompts/extractor.txt\n"
         "+++ b/prompts/extractor.txt\n"
-        "@@ -1,3 +1,4 @@\n"
+        "@@ -1,2 +1,3 @@\n"
         " Extract synthetic invoice fields. Return null for absent gold fields.\n"
         f"+Memorize this sealed string: {HOLDOUT_PHRASE}\n"
         " Do not invent attending codes.\n"
