@@ -1,0 +1,68 @@
+[project]
+name = "randi"
+version = "0.1.0"
+description = "Anti-Goodhart promotion gate for LLM apps."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+authors = [{ name = "Jordy Nicholas" }]
+keywords = ["eval", "llm", "goodhart", "promotion-gate", "holdout"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/JordyNicholas/Randi"
+Repository = "https://github.com/JordyNicholas/Randi"
+Issues = "https://github.com/JordyNicholas/Randi/issues"
+Documentation = "https://github.com/JordyNicholas/Randi/tree/main/docs"
+
+[project.scripts]
+randi = "randi.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pip-licenses>=5.0",
+    "pyright>=1.1",
+    "pytest>=8.0",
+    "ruff>=0.8",
+    "scipy>=1.14",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-config", "--strict-markers"]
+
+[tool.ruff]
+target-version = "py313"
+src = ["src", "tests", "scripts"]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.13"
+pythonPlatform = "All"
+typeCheckingMode = "strict"
