@@ -24,7 +24,7 @@ CHECK_GITHUB_EVENT_HELP = (
 CHECK_GITHUB_EVENT_DESCRIPTION = (
     "Evaluate a GitHub Actions event JSON file and exit 0 only when holdout "
     "execution is allowed. Fork pull_request, pull_request_target, and "
-    "workflow_dispatch without an immutable 40-character commit SHA fail "
+    "workflow_dispatch without an immutable 40- or 64-character commit SHA fail "
     "closed (exit 2). Never interpolates event fields into a shell."
 )
 

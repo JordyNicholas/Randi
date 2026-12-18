@@ -17,8 +17,13 @@ Feature: GitHub Action, fork policy, and reporting
     When the fork policy is evaluated
     Then holdout execution is denied
 
-  Scenario: workflow_dispatch with immutable SHA succeeds
+  Scenario: workflow_dispatch with immutable SHA-1 succeeds
     Given a GitHub workflow_dispatch event pinned to a 40-character commit SHA
+    When the fork policy is evaluated
+    Then holdout execution is allowed
+
+  Scenario: workflow_dispatch with immutable SHA-256 succeeds
+    Given a GitHub workflow_dispatch event pinned to a 64-character commit SHA
     When the fork policy is evaluated
     Then holdout execution is allowed
 

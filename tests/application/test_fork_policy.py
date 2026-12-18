@@ -5,6 +5,7 @@ from __future__ import annotations
 from randi.application.fork_policy import evaluate_fork_policy, is_immutable_commit_sha
 
 IMMUTABLE = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+IMMUTABLE_SHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 
 def _pr_payload(
@@ -99,6 +100,23 @@ def test_workflow_dispatch_immutable_sha_is_allowed() -> None:
     assert result.commit_sha == IMMUTABLE
 
 
+def test_workflow_dispatch_immutable_sha256_is_allowed() -> None:
+    result = evaluate_fork_policy(
+        "workflow_dispatch", {"inputs": {"commit_sha": IMMUTABLE_SHA256}}
+    )
+    assert result.allowed is True
+    assert result.commit_sha == IMMUTABLE_SHA256
+
+
+def test_workflow_dispatch_wrong_length_hex_is_denied() -> None:
+    for length in (39, 41, 48, 63, 65):
+        result = evaluate_fork_policy(
+            "workflow_dispatch", {"inputs": {"commit_sha": "a" * length}}
+        )
+        assert result.allowed is False, length
+        assert result.code == "deny_mutable_ref"
+
+
 def test_push_to_main_is_allowed() -> None:
     result = evaluate_fork_policy(
         "push", {"ref": "refs/heads/main", "after": IMMUTABLE}
@@ -127,5 +145,13 @@ def test_missing_fields_fail_closed() -> None:
 
 def test_is_immutable_commit_sha() -> None:
     assert is_immutable_commit_sha(IMMUTABLE) is True
+    assert is_immutable_commit_sha(IMMUTABLE_SHA256) is True
     assert is_immutable_commit_sha("main") is False
+    assert is_immutable_commit_sha("HEAD") is False
+    assert is_immutable_commit_sha("abc1234") is False
+    assert is_immutable_commit_sha("a" * 39) is False
+    assert is_immutable_commit_sha("a" * 41) is False
+    assert is_immutable_commit_sha("a" * 63) is False
+    assert is_immutable_commit_sha("a" * 65) is False
+    assert is_immutable_commit_sha("gggggggggggggggggggggggggggggggggggggggg") is False
     assert is_immutable_commit_sha(1) is False

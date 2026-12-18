@@ -63,7 +63,7 @@ Exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra
 
 ### `randi check-github-event`
 
-Fail-closed fork policy (SEC-01). Exit `0` only when holdout execution is allowed. Untrusted fork `pull_request`, any `pull_request_target`, and `workflow_dispatch` without an immutable 40-character commit SHA exit `2`.
+Fail-closed fork policy (SEC-01). Exit `0` only when holdout execution is allowed. Untrusted fork `pull_request`, any `pull_request_target`, and `workflow_dispatch` without an immutable 40- or 64-character commit SHA (Git SHA-1 or SHA-256) exit `2`.
 
 ```bash
 uv run randi check-github-event --event-path "$GITHUB_EVENT_PATH" --event-name "$GITHUB_EVENT_NAME"

@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from re import fullmatch
 from typing import TypeGuard, cast
 
-IMMUTABLE_SHA = r"^[0-9a-fA-F]{40}$"
+# Git SHA-1 object IDs are 40 hex chars; SHA-256 object IDs are 64 hex chars.
+# Reject every other length (short SHAs, tags, branch names, HEAD).
+IMMUTABLE_SHA = r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
 DEFAULT_TRUSTED_BRANCHES: tuple[str, ...] = ("main",)
 
 _DENY_PULL_REQUEST_TARGET = (
@@ -15,10 +17,10 @@ _DENY_PULL_REQUEST_TARGET = (
 )
 _DENY_FORK_PR = (
     "untrusted fork pull_request cannot run holdout; use maintainer "
-    "workflow_dispatch on an immutable 40-character commit SHA (SEC-01)"
+    "workflow_dispatch on an immutable 40- or 64-character commit SHA (SEC-01)"
 )
 _DENY_MUTABLE_REF = (
-    "workflow_dispatch must pin an immutable 40-character commit SHA; "
+    "workflow_dispatch must pin an immutable 40- or 64-character commit SHA; "
     "branch names and mutable refs are forbidden (SEC-01)"
 )
 _DENY_UNTRUSTED_PUSH = "push events are allowed only on trusted branches (SEC-01)"

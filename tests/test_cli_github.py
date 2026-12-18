@@ -11,6 +11,7 @@ from tests.helpers import paired_cases
 from randi.cli import main
 
 IMMUTABLE = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+IMMUTABLE_SHA256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
 
 def _write_event(path: Path, payload: dict[str, object]) -> Path:
@@ -96,6 +97,7 @@ def test_compare_github_format_and_summary(
     baseline, candidate = _write_pair(tmp_path, 5)
     summary = tmp_path / "step.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_SHA", IMMUTABLE_SHA256)
     code = main(
         [
             "compare",
@@ -112,6 +114,23 @@ def test_compare_github_format_and_summary(
     out = capsys.readouterr().out
     assert "<!-- randi-gate-report -->" in out
     assert summary.read_text(encoding="utf-8").startswith("<!-- randi-gate-report -->")
+
+
+def test_check_github_event_allows_sha256_dispatch_sha(tmp_path: Path) -> None:
+    event = _write_event(
+        tmp_path / "event.json",
+        {"inputs": {"commit_sha": IMMUTABLE_SHA256}},
+    )
+    code = main(
+        [
+            "check-github-event",
+            "--event-path",
+            str(event),
+            "--event-name",
+            "workflow_dispatch",
+        ]
+    )
+    assert code == 0
 
 
 def test_compare_fork_guard_denies(

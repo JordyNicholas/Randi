@@ -7,7 +7,8 @@
 #
 # Fork pull_request events must not receive holdout secrets. After reviewing
 # a fork, a maintainer triggers this workflow_dispatch and pins an immutable
-# 40-character commit SHA (not `main`, `HEAD`, a tag, or any other mutable ref).
+# 40- or 64-character commit SHA (Git SHA-1 or SHA-256; not `main`, `HEAD`,
+# a tag, or any other mutable ref).
 #
 # The untrusted tree is checked out into `untrusted/` so it cannot overwrite
 # this trusted workflow or the composite action at the repository root.
@@ -18,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       commit_sha:
-        description: Immutable 40-character commit SHA to evaluate (not a branch name)
+        description: Immutable 40- or 64-character commit SHA (not a branch name)
         required: true
         type: string
 

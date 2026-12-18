@@ -23,6 +23,7 @@ from randi.domain.models import GateReport
 scenarios("github_action_and_policy.feature")
 
 IMMUTABLE = "cccccccccccccccccccccccccccccccccccccccc"
+IMMUTABLE_SHA256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
 
 @dataclass
@@ -81,6 +82,12 @@ def dispatch_ref(world: World, ref: str) -> None:
 def dispatch_sha(world: World) -> None:
     world.event_name = "workflow_dispatch"
     world.payload = {"inputs": {"commit_sha": IMMUTABLE}}
+
+
+@given("a GitHub workflow_dispatch event pinned to a 64-character commit SHA")
+def dispatch_sha256(world: World) -> None:
+    world.event_name = "workflow_dispatch"
+    world.payload = {"inputs": {"commit_sha": IMMUTABLE_SHA256}}
 
 
 @when("the fork policy is evaluated")

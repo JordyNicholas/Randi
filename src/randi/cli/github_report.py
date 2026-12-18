@@ -119,7 +119,8 @@ def github_reporter_from_args(
     event = _optional_event(args)
     repository = os.environ.get("GITHUB_REPOSITORY")
     pr_number = _pr_number(event)
-    head_sha = _head_sha(event)
+    # GITHUB_SHA is only needed for Check Runs; do not validate it for summary.
+    head_sha = _head_sha(event) if check_run else None
     api_base = (
         getattr(args, "github_api_url", None)
         or os.environ.get("GITHUB_API_URL")

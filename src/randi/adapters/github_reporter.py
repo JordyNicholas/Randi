@@ -22,7 +22,9 @@ DEFAULT_API_BASE = "https://api.github.com"
 DEFAULT_TIMEOUT_S = 30.0
 CHECK_RUN_NAME = "randi-gate"
 _REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-_IMMUTABLE_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
+# Git SHA-1 (40 hex) or SHA-256 (64 hex) commit IDs. GITHUB_SHA follows the
+# repository object format; this repo uses SHA-256 (64 hex).
+_IMMUTABLE_SHA = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
 _GITHUB_NOTICE = (
     "Aggregates only. Holdout text and candidate output are omitted (SEC-06)."
 )
@@ -76,7 +78,6 @@ class GitHubReporter:
         self._api_base = validate_api_base(api_base)
         self._repository = _validate_repository(repository) if repository else None
         self._pr_number = _validate_pr_number(pr_number)
-        self._head_sha = _validate_head_sha(head_sha)
         self._summary_path = summary_path
         self._timeout_s = timeout_s
         self._http: GitHubHttpTransport = (
@@ -87,6 +88,8 @@ class GitHubReporter:
         self._check_run_required = check_run_required
         self._strict = strict
         self._check_run_name = check_run_name.strip() or CHECK_RUN_NAME
+        # Check Runs need an immutable head SHA; summary/comment must not.
+        self._head_sha = _validate_head_sha(head_sha) if check_run else None
 
     def render(self, report: GateReport) -> str:
         body = MarkdownReporter().render(report)
@@ -344,7 +347,9 @@ def _validate_head_sha(value: str | None) -> str | None:
     if value is None:
         return None
     if not _IMMUTABLE_SHA.fullmatch(value):
-        raise ContractError("Check Run head SHA must be an immutable 40-character hex")
+        raise ContractError(
+            "Check Run head SHA must be an immutable 40- or 64-character hex"
+        )
     return value
 
 

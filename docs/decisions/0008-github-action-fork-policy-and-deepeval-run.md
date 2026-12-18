@@ -43,7 +43,7 @@ Chosen option: **"Composite Action + pure fork policy + stdlib GitHubReporter + 
 ## Validation
 
 * Untrusted fork `pull_request` and any `pull_request_target` deny holdout.
-* `workflow_dispatch` with `main` / `HEAD` / a short SHA denies; a 40-character hex SHA allows.
+* `workflow_dispatch` with `main` / `HEAD` / a short SHA denies; a 40-character (SHA-1) or 64-character (SHA-256) hex SHA allows.
 * `GitHubReporter` writes `GITHUB_STEP_SUMMARY`, creates and updates the sticky comment, escapes untrusted text, and leaks no holdout or candidate output.
 * Check Run conclusions: `APPROVE` → `success`, `INCONCLUSIVE` → `neutral` (or `failure` when `strict=True`), `BLOCK` → `failure`.
 * Action job mapping: CLI `0` succeeds; `10` warns and succeeds unless `strict`; `20` and `2` fail.
@@ -82,13 +82,15 @@ Holdout is allowed only when:
 
 1. `pull_request` and `head.repo.full_name == base.repo.full_name` (and `head.repo.fork` is not true), or
 2. `push` to a trusted branch (`refs/heads/main` by default), or
-3. `workflow_dispatch` whose `inputs.commit_sha` matches `^[0-9a-fA-F]{40}$`.
+3. `workflow_dispatch` whose `inputs.commit_sha` matches `^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$` (Git SHA-1 or SHA-256 object IDs). Branch names, `HEAD`, tags, and short SHAs are denied.
 
 `pull_request_target` is always denied. Unknown events and missing fields are denied. The example `randi-fork-dispatch.yml` checks out the untrusted SHA into `untrusted/` so it cannot overwrite the trusted workflow or `action.yml`.
 
 ### GitHubReporter
 
 Implements the `GitHubReporter` port and the `Reporter` render contract. Markdown is reused from `MarkdownReporter` with `sanitize_external` (SEC-06). Sticky comments: `GET /repos/{owner}/{repo}/issues/{pr}/comments` then `PATCH` the comment whose body contains `<!-- randi-gate-report -->`, else `POST`.
+
+`head_sha` is validated only when Check Runs are requested (`--github-check-run`). `--github-summary` and sticky comments do not read `GITHUB_SHA`. This repository uses SHA-256 Git object IDs, so Actions sets `GITHUB_SHA` to 64 hex characters; Check Run `head_sha` therefore accepts 40-hex SHA-1 *or* 64-hex SHA-256. Third-party `uses:` pins stay 40-hex SHA-1 because those action repositories use SHA-1 (verified from `.github/workflows/ci.yml`).
 
 ### Verified GitHub Actions notes (unverified item #1)
 

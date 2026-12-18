@@ -41,7 +41,7 @@ Design review of `confident-ai/deepeval` 4.3.6 (`pyproject.toml`, commit `125713
 
 * `DeepEvalRunAdapter` implements `Scorer` in the trusted job. `deepeval` is not a runtime dependency; tests inject metric callables.
 * Thin composite GitHub Action: install the library, `randi check-github-event`, `randi compare` / `randi run`, sticky aggregates comment, `randi github-exit`.
-* Fork policy (SEC-01): no holdout on untrusted fork events; maintainer `workflow_dispatch` on an **immutable 40-character commit SHA**. No `pull_request_target` + PR checkout.
+* Fork policy (SEC-01): no holdout on untrusted fork events; maintainer `workflow_dispatch` on an **immutable 40- or 64-character commit SHA** (Git SHA-1 or SHA-256). No `pull_request_target` + PR checkout.
 * Action default: CLI exit `10` (INCONCLUSIVE) is a non-blocking `::warning::` (NFR-13).
 * `GitHubReporter`: `GITHUB_STEP_SUMMARY`, idempotent sticky PR comment, optional Check Run.
 * Boundary documented in [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md).

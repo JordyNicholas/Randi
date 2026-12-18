@@ -30,6 +30,8 @@ HOLDOUT_SECRET_ID = "SEALED_HOLDOUT_SECRET_CASE"
 HOLDOUT_ERROR = "raw-holdout-error-SHOULD-NOT-LEAK"
 TOKEN = "ghs_test-token-must-never-leak"
 _LINK = "[click](https://evil.example)"
+SHA1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+SHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 
 class FakeHttp:
@@ -163,7 +165,7 @@ def test_check_run_posts_neutral_for_inconclusive() -> None:
     reporter = GitHubReporter(
         token=TOKEN,
         repository="JordyNicholas/Randi",
-        head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        head_sha=SHA1,
         http=http,
         check_run=True,
     )
@@ -183,7 +185,7 @@ def test_check_run_403_best_effort_is_swallowed() -> None:
     reporter = GitHubReporter(
         token=TOKEN,
         repository="JordyNicholas/Randi",
-        head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        head_sha=SHA1,
         http=http,
         check_run=True,
         check_run_required=False,
@@ -198,7 +200,7 @@ def test_check_run_403_required_is_contract_error() -> None:
     reporter = GitHubReporter(
         token=TOKEN,
         repository="JordyNicholas/Randi",
-        head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        head_sha=SHA1,
         http=http,
         check_run=True,
         check_run_required=True,
@@ -208,6 +210,44 @@ def test_check_run_403_required_is_contract_error() -> None:
     assert TOKEN not in str(exc_info.value)
     assert "ghs_leaked-in-body" not in str(exc_info.value)
     assert "no checks" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("head_sha", [SHA1, SHA256])
+def test_check_run_accepts_sha1_and_sha256_head_sha(head_sha: str) -> None:
+    http = FakeHttp([GitHubHttpResponse(status=201, body=b'{"id": 1}')])
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        head_sha=head_sha,
+        http=http,
+        check_run=True,
+    )
+    reporter.create_check_run(sample_gate_report())
+    body = json.loads(http.calls[0][2] or b"{}")
+    assert body["head_sha"] == head_sha
+
+
+def test_head_sha_is_ignored_unless_check_run_requested(tmp_path: Path) -> None:
+    path = tmp_path / "summary.md"
+    GitHubReporter(head_sha="main", summary_path=path).write_summary(
+        sample_gate_report()
+    )
+    GitHubReporter(head_sha=SHA256, summary_path=path).write_summary(
+        sample_gate_report()
+    )
+    text = path.read_text(encoding="utf-8")
+    assert STICKY_MARKER in text
+
+
+def test_check_run_rejects_mutable_or_wrong_length_head_sha() -> None:
+    for value in ("main", "HEAD", "abc1234", "a" * 39, "a" * 41, "a" * 63, "a" * 65):
+        with pytest.raises(ContractError, match="40- or 64-character"):
+            GitHubReporter(
+                token=TOKEN,
+                repository="JordyNicholas/Randi",
+                head_sha=value,
+                check_run=True,
+            )
 
 
 def test_rejects_non_https_api_base() -> None:
