@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. M0 is the scaffold (this repository layout, CI, and ADRs). The compare command and statistical core land in M1/M2 (**v0.1**).
+Pre-alpha. M1 ships domain contracts, the pure-Python statistical core, the decision engine, JSONL compare, and Markdown/JSON reports. ChangeInspector, DeepEval import, and the synthetic cheater demo land in M2.
 
 ```bash
 uv sync --locked
@@ -25,6 +25,19 @@ uv run randi --version
 ```
 
 Requires Python 3.13+. Runtime dependencies: the standard library and `pydantic>=2.0` only.
+
+### `randi compare`
+
+Compare two already-produced eval JSONL files. **This command is for local or `visible` runs.** Trusted holdout execution (isolated runner + vault) is v0.2; a JSONL file produced inside a PR is not a trusted holdout path.
+
+```bash
+uv run randi compare --baseline baseline.jsonl --candidate candidate.jsonl
+uv run randi compare --baseline b.jsonl --candidate c.jsonl --config gate.toml --format json
+uv run randi compare --baseline b.jsonl --candidate c.jsonl --strict
+uv run randi compare --baseline b.jsonl --candidate c.jsonl --allow-inconclusive
+```
+
+Exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra. `--strict` maps `10→20`; `--allow-inconclusive` maps `10→0`.
 
 ## Roadmap
 

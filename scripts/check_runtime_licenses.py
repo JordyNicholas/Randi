@@ -95,6 +95,10 @@ def is_copyleft(license_name: str) -> bool:
     return COPYLEFT_PATTERN.search(license_name) is not None
 
 
+def is_unknown_license(license_name: str) -> bool:
+    return license_name.strip() == "" or license_name.strip().upper() == "UNKNOWN"
+
+
 def main() -> int:
     runtime_names = runtime_package_names()
     if not runtime_names:
@@ -117,12 +121,25 @@ def main() -> int:
         return 2
 
     copyleft: list[str] = []
+    unknown: list[str] = []
     print("Runtime dependency licenses (Apache-2.0 compatible required):")
     for name in sorted(runtime_names):
         pkg_name, pkg_version, license_name = by_name[name]
         print(f"  {pkg_name} {pkg_version}: {license_name}")
-        if is_copyleft(license_name):
+        if is_unknown_license(license_name):
+            unknown.append(f"{pkg_name} {pkg_version} ({license_name!r})")
+        elif is_copyleft(license_name):
             copyleft.append(f"{pkg_name} {pkg_version} ({license_name})")
+
+    if unknown:
+        print(
+            "error: runtime dependencies with unknown or empty licenses fail "
+            "the Apache-2.0 gate:",
+            file=sys.stderr,
+        )
+        for item in unknown:
+            print(f"  {item}", file=sys.stderr)
+        return 1
 
     if copyleft:
         print(

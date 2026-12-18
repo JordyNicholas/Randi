@@ -6,6 +6,12 @@ import argparse
 import sys
 
 from randi import __version__
+from randi.cli.compare import (
+    COMPARE_DESCRIPTION,
+    COMPARE_HELP,
+    configure_compare_parser,
+    run_compare,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,7 +20,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Anti-Goodhart promotion gate for LLM apps. Compares baseline "
             "and candidate evaluations and returns APPROVE, INCONCLUSIVE, "
-            "or BLOCK."
+            "or BLOCK. The compare command is for local or visible runs; "
+            "trusted holdout execution is v0.2."
         ),
     )
     parser.add_argument(
@@ -23,12 +30,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"%(prog)s {__version__}",
     )
+    subparsers = parser.add_subparsers(dest="command")
+    compare = subparsers.add_parser(
+        "compare",
+        help=COMPARE_HELP,
+        description=COMPARE_DESCRIPTION,
+    )
+    configure_compare_parser(compare)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = sys.argv[1:] if argv is None else argv
-    parser.parse_args(args)
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.command == "compare":
+        return run_compare(args)
     parser.print_help()
     return 0

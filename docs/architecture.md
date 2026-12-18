@@ -44,7 +44,7 @@ flowchart LR
   VD --> REP[Reporter aggregates only]
 ```
 
-v0.1 skips `AppRunner` / vault / cache: `randi compare` reads two eval-result sources that already exist. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)).
+v0.1 skips `AppRunner` / vault / cache: `randi compare` reads two eval-result sources that already exist. It is for **local or `visible` runs**. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)).
 
 ## Domain snapshot (M1)
 

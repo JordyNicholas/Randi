@@ -1,5 +1,10 @@
-"""Adapters that implement ports.
+"""Adapters that implement v0.1 ports.
 
-I/O, subprocesses, and vendor SDKs stay here. v0.1 adapters
-(`DeepEvalImportAdapter`, reporters, change inspector) land in M1/M2.
+I/O stays here. DeepEval import and ChangeInspector implementations land in M2.
 """
+
+from randi.adapters.json_reporter import JsonReporter
+from randi.adapters.jsonl import JsonlSource
+from randi.adapters.markdown import MarkdownReporter
+
+__all__ = ["JsonReporter", "JsonlSource", "MarkdownReporter"]
