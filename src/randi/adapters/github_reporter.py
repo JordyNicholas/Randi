@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.error
 import urllib.request
@@ -28,6 +29,7 @@ _IMMUTABLE_SHA = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
 _GITHUB_NOTICE = (
     "Aggregates only. Holdout text and candidate output are omitted (SEC-06)."
 )
+_TRUSTED_BOT_LOGINS = frozenset({"github-actions[bot]"})
 
 
 def _empty_headers() -> dict[str, str]:
@@ -72,8 +74,8 @@ class GitHubReporter:
         strict: bool = False,
         check_run_name: str = CHECK_RUN_NAME,
     ) -> None:
-        if timeout_s <= 0:
-            raise ContractError("GitHub API timeout must be positive")
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise ContractError("GitHub API timeout must be a finite positive number")
         self._token = token
         self._api_base = validate_api_base(api_base)
         self._repository = _validate_repository(repository) if repository else None
@@ -102,7 +104,7 @@ class GitHubReporter:
     def publish(self, report: GateReport) -> None:
         if self._summary_path is not None:
             self.write_summary(report)
-        if self._sticky_comment:
+        if self._sticky_comment and self._pr_number is not None:
             self.upsert_sticky_comment(report)
         if self._check_run:
             self.create_check_run(report)
@@ -185,7 +187,10 @@ class GitHubReporter:
             for item in cast(list[object], payload):
                 if isinstance(item, dict):
                     rows.append(cast(dict[str, object], item))
-            url = _next_https_link(_header(response.headers, "Link"))
+            url = next_https_link(
+                _header(response.headers, "Link"),
+                origin=url_origin(self._api_base),
+            )
         return rows
 
     def _request(
@@ -251,7 +256,7 @@ class UrllibGitHubTransport:
             method=method,
             headers=dict(headers),
         )
-        opener = urllib.request.build_opener(_HttpsOnlyRedirect())
+        opener = urllib.request.build_opener(HttpsOnlyRedirect())
         try:
             with opener.open(request, timeout=timeout) as raw:
                 status = int(getattr(raw, "status", 200))
@@ -276,7 +281,7 @@ class UrllibGitHubTransport:
             raise ContractError("GitHub API request failed") from exc
 
 
-class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
+class HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self,
         req: urllib.request.Request,
@@ -287,7 +292,7 @@ class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
         newurl: str,
     ) -> urllib.request.Request | None:
         del fp, code, msg, headers
-        validate_request_url(newurl)
+        require_same_origin(newurl, url_origin(req.full_url))
         return urllib.request.Request(
             newurl,
             data=req.data,
@@ -328,9 +333,34 @@ def validate_request_url(url: str) -> None:
         raise ContractError("GitHub API URL is invalid")
 
 
+def url_origin(url: str) -> tuple[str, str, int]:
+    """Return (scheme, hostname, port) with HTTPS defaulting to 443."""
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if parsed.port is not None:
+        port = parsed.port
+    elif scheme == "https":
+        port = 443
+    elif scheme == "http":
+        port = 80
+    else:
+        port = -1
+    return (scheme, host, port)
+
+
+def require_same_origin(url: str, origin: tuple[str, str, int]) -> None:
+    validate_request_url(url)
+    if url_origin(url) != origin:
+        raise ContractError("GitHub API URL must stay on the same HTTPS origin")
+
+
 def _validate_repository(value: str) -> str:
     stripped = value.strip()
     if not _REPO_NAME.fullmatch(stripped):
+        raise ContractError("GitHub repository must be owner/repo")
+    owner, repo = stripped.split("/", 1)
+    if owner in {".", ".."} or repo in {".", ".."}:
         raise ContractError("GitHub repository must be owner/repo")
     return stripped
 
@@ -368,16 +398,33 @@ def _decode_json(body: bytes) -> object:
         raise ContractError("GitHub API response is invalid") from exc
 
 
+def _trusted_sticky_author(item: Mapping[str, object]) -> bool:
+    user = item.get("user")
+    if not isinstance(user, dict):
+        return False
+    user_map = cast(dict[str, object], user)
+    if user_map.get("type") == "Bot":
+        return True
+    login = user_map.get("login")
+    return isinstance(login, str) and (
+        login in _TRUSTED_BOT_LOGINS or login.endswith("[bot]")
+    )
+
+
 def _find_sticky_comment_id(comments: list[dict[str, object]]) -> int | None:
     for item in comments:
         body = item.get("body")
         ident = item.get("id")
-        if isinstance(body, str) and STICKY_MARKER in body and isinstance(ident, int):
+        if not (
+            isinstance(body, str) and STICKY_MARKER in body and isinstance(ident, int)
+        ):
+            continue
+        if _trusted_sticky_author(item):
             return ident
     return None
 
 
-def _next_https_link(header: str | None) -> str | None:
+def next_https_link(header: str | None, *, origin: tuple[str, str, int]) -> str | None:
     if not header:
         return None
     for part in header.split(","):
@@ -389,6 +436,6 @@ def _next_https_link(header: str | None) -> str | None:
         if start == -1 or end == -1 or end <= start:
             continue
         candidate = piece[start + 1 : end]
-        validate_request_url(candidate)
+        require_same_origin(candidate, origin)
         return candidate
     return None

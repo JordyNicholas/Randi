@@ -146,7 +146,15 @@ def no_comment(world: World) -> None:
 
 @given("an existing sticky comment")
 def existing_comment(world: World) -> None:
-    body = json.dumps([{"id": 44, "body": f"{STICKY_MARKER}\nprev"}]).encode("utf-8")
+    body = json.dumps(
+        [
+            {
+                "id": 44,
+                "body": f"{STICKY_MARKER}\nprev",
+                "user": {"type": "Bot", "login": "github-actions[bot]"},
+            }
+        ]
+    ).encode("utf-8")
     world.http = FakeHttp(
         [
             GitHubHttpResponse(status=200, body=body),

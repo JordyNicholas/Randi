@@ -90,11 +90,10 @@ def run_compare(args: argparse.Namespace) -> int:
             tamper_findings=findings,
             source=args.source_format,
         )
+        return emit_report(args, report)
     except (ContractError, ValidationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    return emit_report(args, report)
 
 
 def _load_results(

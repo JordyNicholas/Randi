@@ -26,7 +26,10 @@ inputs:
     required: false
     default: jsonl
   scorer:
-    description: json-exact or deepeval (run mode; deepeval is optional)
+    description: >-
+      Run-mode scorer. json-exact (default) or deepeval. deepeval requires a
+      separate `deepeval` install; it is never a core runtime dependency.
+      Missing deepeval fails closed (CLI exit 2).
     required: false
     default: json-exact
   strict:

@@ -15,7 +15,7 @@ How does the Action fail closed on forks, comment without leaking, and keep `dee
 ## Decision Drivers
 
 * SEC-01: never `pull_request_target` + untrusted PR checkout; forks wait on a maintainer trigger pinned to an immutable commit SHA.
-* SEC-05 / SEC-10: third-party Actions pinned by full commit SHA; `run:` scripts do not interpolate `${{ inputs.* }}` or `${{ github.event.* }}`.
+* SEC-05 / SEC-10: third-party Actions pinned by full commit SHA; `run:` scripts in `action.yml` and `examples/workflows/` do not interpolate any `${{ … }}` expression (values arrive via `env:` and are quoted).
 * SEC-06 / NFR-08: reports are aggregates only; untrusted text is escaped.
 * NFR-02 / NFR-05: runtime stays stdlib + `pydantic>=2.0`. GitHub HTTP uses `urllib`.
 * NFR-13: CLI exit `10` (INCONCLUSIVE) is a non-blocking Actions warning by default.
@@ -47,7 +47,7 @@ Chosen option: **"Composite Action + pure fork policy + stdlib GitHubReporter + 
 * `GitHubReporter` writes `GITHUB_STEP_SUMMARY`, creates and updates the sticky comment, escapes untrusted text, and leaks no holdout or candidate output.
 * Check Run conclusions: `APPROVE` → `success`, `INCONCLUSIVE` → `neutral` (or `failure` when `strict=True`), `BLOCK` → `failure`.
 * Action job mapping: CLI `0` succeeds; `10` warns and succeeds unless `strict`; `20` and `2` fail.
-* `action.yml` and `examples/workflows/*.yml` pin third-party `uses:` to 40-character SHAs and do not interpolate untrusted GitHub context inside `run:` blocks.
+* `action.yml` and `examples/workflows/*.yml` pin third-party `uses:` to 40-character SHAs and do not interpolate any `${{` expression inside `run:` blocks.
 * Domain modules still do not import `adapters`, `cli`, `urllib`, `subprocess`, or `sqlite3`.
 * `uv export --no-dev` remains stdlib + `pydantic>=2.0`.
 
@@ -84,11 +84,13 @@ Holdout is allowed only when:
 2. `push` to a trusted branch (`refs/heads/main` by default), or
 3. `workflow_dispatch` whose `inputs.commit_sha` matches `^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$` (Git SHA-1 or SHA-256 object IDs). Branch names, `HEAD`, tags, and short SHAs are denied.
 
-`pull_request_target` is always denied. Unknown events and missing fields are denied. The example `randi-fork-dispatch.yml` checks out the untrusted SHA into `untrusted/` so it cannot overwrite the trusted workflow or `action.yml`.
+`pull_request_target` is always denied. Unknown events and missing fields are denied. The example `randi-fork-dispatch.yml` checks out the untrusted SHA into `untrusted/` so it cannot overwrite the trusted workflow or `action.yml`. That workflow uses `mode: run`: vault, `gate.toml`, and the baseline command come from the trusted checkout; only the candidate argv points at `untrusted/`. `compare` against fork-produced JSONL or fork `gate.toml` is forbidden (a fork could forge scores or loosen `Policy`).
 
 ### GitHubReporter
 
-Implements the `GitHubReporter` port and the `Reporter` render contract. Markdown is reused from `MarkdownReporter` with `sanitize_external` (SEC-06). Sticky comments: `GET /repos/{owner}/{repo}/issues/{pr}/comments` then `PATCH` the comment whose body contains `<!-- randi-gate-report -->`, else `POST`.
+Implements the `GitHubReporter` port and the `Reporter` render contract. Markdown is reused from `MarkdownReporter` with `sanitize_external` (SEC-06). Sticky comments: `GET /repos/{owner}/{repo}/issues/{pr}/comments` then `PATCH` a **bot-authored** comment whose body contains `<!-- randi-gate-report -->` (`user.type == "Bot"` or a `[bot]` login), else `POST`. Human comments that paste the marker are ignored. Redirects and `Link: rel=next` pagination must stay on the same HTTPS origin so `Authorization` is never sent cross-origin. `owner` / `repo` cannot be `.` or `..`. Timeouts must be finite and `> 0`.
+
+Push events have no issue number: `github_reporter_from_args` skips sticky comments instead of raising, and `examples/workflows/randi-gate.yml` sets `github-pr-comment` only when `github.event_name == 'pull_request'`. `emit_report` `ContractError`s map to CLI exit `2` with no traceback.
 
 `head_sha` is validated only when Check Runs are requested (`--github-check-run`). `--github-summary` and sticky comments do not read `GITHUB_SHA`. This repository uses SHA-256 Git object IDs, so Actions sets `GITHUB_SHA` to 64 hex characters; Check Run `head_sha` therefore accepts 40-hex SHA-1 *or* 64-hex SHA-256. Third-party `uses:` pins stay 40-hex SHA-1 because those action repositories use SHA-1 (verified from `.github/workflows/ci.yml`).
 
@@ -101,5 +103,9 @@ Opened in this milestone:
 * **Actions job exit codes are a separate control.** A workflow job fails when a step exits non-zero. That is independent of a Check Run `conclusion`. Randi therefore: (a) maps CLI `10` to job success plus `::warning::` by default (`randi github-exit`); (b) may still POST a Check Run with `conclusion=neutral` for INCONCLUSIVE. Strict mode fails the job *and* maps the Check Run to `failure`.
 
 Write permission for the Checks REST API is documented as a GitHub App permission (`checks:write`). `GITHUB_TOKEN` is an installation token for the GitHub Actions app; a 403 is treated as missing permission.
+
+### DeepEval run scorer (`--scorer deepeval`)
+
+`DeepEvalRunAdapter` implements `Scorer` and is selected with `randi run --scorer deepeval` (Action input `scorer: deepeval`). The `deepeval` package is **not** in `[project.dependencies]`. Install it separately (`pip install deepeval`) when you want live metrics; the adapter lazy-imports via `importlib` and raises `ContractError` (CLI exit `2`) if it is missing. Tests inject `MetricCallable`s so they never need a live LLM or a `deepeval` install. Non-finite scores map to `malformed_output`; metric exceptions/timeouts map to `infra_error`; positional `test_case_<n>` IDs are rejected. Holdout text and candidate output are not written to reports.
 
 Related: [ADR 0002](0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0005](0005-decision-policy-precedence-and-exit-codes.md), [ADR 0006](0006-change-inspector-and-security-controls.md), [ADR 0007](0007-trusted-execution-boundary.md).

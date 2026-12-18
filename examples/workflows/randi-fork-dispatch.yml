@@ -12,6 +12,12 @@
 #
 # The untrusted tree is checked out into `untrusted/` so it cannot overwrite
 # this trusted workflow or the composite action at the repository root.
+#
+# SEC-01: this job uses `mode: run`, not `compare`. Vault, gate.toml, and
+# the baseline command come from THIS trusted checkout (or a secret path
+# the maintainer mounts). The fork may supply only the candidate argv,
+# which Randi executes inside SubprocessAppRunner. Never load holdout
+# JSONL, baseline JSONL, or Policy from untrusted/.
 
 name: Randi fork evaluation (maintainer dispatch)
 
@@ -63,13 +69,14 @@ jobs:
           path: untrusted
           persist-credentials: false
 
-      - name: Run Randi against the untrusted tree
+      - name: Run trusted holdout against the untrusted candidate
         uses: ./
         with:
-          mode: compare
-          baseline: untrusted/examples/extraction_demo/baseline.jsonl
-          candidate: untrusted/examples/extraction_demo/candidate_good.jsonl
-          config: untrusted/examples/extraction_demo/gate.toml
+          mode: run
+          vault: examples/extraction_demo/sealed_cases.jsonl
+          config: examples/extraction_demo/gate.toml
+          baseline: python examples/extraction_demo/app.py
+          candidate: python untrusted/examples/extraction_demo/app.py
           github-pr-comment: "false"
           github-check-run: "true"
           strict: "false"

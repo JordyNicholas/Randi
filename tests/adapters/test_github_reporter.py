@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
+from http.client import HTTPMessage
 from pathlib import Path
+from urllib.request import Request
 
 import pytest
 from tests.helpers import paired_cases
@@ -13,7 +16,11 @@ from randi.adapters.github_reporter import (
     STICKY_MARKER,
     GitHubHttpResponse,
     GitHubReporter,
+    HttpsOnlyRedirect,
     check_run_conclusion,
+    next_https_link,
+    require_same_origin,
+    url_origin,
     validate_api_base,
 )
 from randi.domain.errors import ContractError
@@ -32,6 +39,7 @@ TOKEN = "ghs_test-token-must-never-leak"
 _LINK = "[click](https://evil.example)"
 SHA1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 SHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+BOT_USER = {"type": "Bot", "login": "github-actions[bot]"}
 
 
 class FakeHttp:
@@ -133,7 +141,10 @@ def test_creates_sticky_pr_comment() -> None:
 
 def test_updates_existing_sticky_comment() -> None:
     existing = json.dumps(
-        [{"id": 99, "body": f"{STICKY_MARKER}\nold"}, {"id": 3, "body": "other"}]
+        [
+            {"id": 99, "body": f"{STICKY_MARKER}\nold", "user": BOT_USER},
+            {"id": 3, "body": "other", "user": {"type": "User", "login": "alice"}},
+        ]
     ).encode("utf-8")
     http = FakeHttp(
         [
@@ -272,3 +283,79 @@ def test_errors_do_not_include_response_bodies() -> None:
         reporter.upsert_sticky_comment(sample_gate_report())
     assert "internal-holdout" not in str(exc_info.value)
     assert TOKEN not in str(exc_info.value)
+
+
+def test_publish_skips_sticky_comment_without_pr_number() -> None:
+    http = FakeHttp([])
+    GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        http=http,
+        sticky_comment=True,
+    ).publish(sample_gate_report())
+    assert http.calls == []
+
+
+def test_sticky_comment_ignores_human_hijack_marker() -> None:
+    existing = json.dumps(
+        [
+            {
+                "id": 1,
+                "body": f"{STICKY_MARKER}\nhijack",
+                "user": {"type": "User", "login": "alice"},
+            }
+        ]
+    ).encode("utf-8")
+    http = FakeHttp(
+        [
+            GitHubHttpResponse(status=200, body=existing),
+            GitHubHttpResponse(status=201, body=b'{"id": 2}'),
+        ]
+    )
+    GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=7,
+        http=http,
+        sticky_comment=True,
+    ).upsert_sticky_comment(sample_gate_report())
+    assert http.calls[1][0] == "POST"
+
+
+def test_rejects_dot_and_dotdot_repository_names() -> None:
+    for name in ("./repo", "../repo", "owner/.", "owner/.."):
+        with pytest.raises(ContractError, match="owner/repo"):
+            GitHubReporter(repository=name)
+
+
+def test_rejects_non_finite_or_non_positive_timeout() -> None:
+    for value in (0.0, -1.0, math.nan, math.inf, -math.inf):
+        with pytest.raises(ContractError, match="timeout"):
+            GitHubReporter(timeout_s=value)
+
+
+def test_rejects_cross_origin_redirect() -> None:
+    handler = HttpsOnlyRedirect()
+    req = Request(
+        "https://api.github.com/repos/o/r",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    with pytest.raises(ContractError, match="same HTTPS origin"):
+        handler.redirect_request(
+            req, None, 302, "Found", HTTPMessage(), "https://evil.example/steal"
+        )
+
+
+def test_rejects_cross_origin_pagination_link() -> None:
+    origin = url_origin("https://api.github.com")
+    with pytest.raises(ContractError, match="same HTTPS origin"):
+        next_https_link(
+            '<https://evil.example/next>; rel="next"',
+            origin=origin,
+        )
+    next_url = next_https_link(
+        '<https://api.github.com/repos/o/r/issues/1/comments?page=2>; rel="next"',
+        origin=origin,
+    )
+    assert next_url is not None
+    require_same_origin(next_url, origin)

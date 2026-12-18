@@ -5,6 +5,9 @@
 #
 # Fork pull_request events fail closed (no holdout). Do not switch this
 # workflow to pull_request_target.
+#
+# Sticky PR comments are enabled only on pull_request. A push to main has
+# no issue number; GitHubReporter skips the comment rather than failing.
 
 name: Randi gate
 
@@ -39,6 +42,6 @@ jobs:
           baseline: examples/extraction_demo/baseline.jsonl
           candidate: examples/extraction_demo/candidate_good.jsonl
           config: examples/extraction_demo/gate.toml
-          github-pr-comment: "true"
+          github-pr-comment: ${{ github.event_name == 'pull_request' }}
           github-check-run: "true"
           strict: "false"

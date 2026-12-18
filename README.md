@@ -40,7 +40,9 @@ uv run randi run \
   --config gate.toml
 ```
 
-Commands are shlex-split into argv lists; they are never executed by a shell. `--hmac-key-env` still names an environment variable. `--max-queries` fails closed (exit `2`) when the vault counter is exhausted. `--scorer deepeval` uses `DeepEvalRunAdapter` (optional `deepeval` install or injected metric callables; never a core runtime dependency).
+Commands are shlex-split into argv lists; they are never executed by a shell. `--hmac-key-env` still names an environment variable. `--max-queries` fails closed (exit `2`) when the vault counter is exhausted.
+
+**`--scorer`:** `json-exact` (default) scores structured JSON stdout against `expected`. `--scorer deepeval` selects `DeepEvalRunAdapter` in the trusted job: it lazy-imports the optional `deepeval` package (`pip install deepeval`; never listed in `[project.dependencies]`). If `deepeval` is missing, the CLI fails closed with `ContractError` (exit `2`) before holdout execution continues. Unit tests inject metric callables so they stay deterministic and token-free. The Action `scorer` input maps to this flag.
 
 ### `randi compare`
 

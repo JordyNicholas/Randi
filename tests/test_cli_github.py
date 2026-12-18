@@ -133,6 +133,61 @@ def test_check_github_event_allows_sha256_dispatch_sha(tmp_path: Path) -> None:
     assert code == 0
 
 
+def test_compare_github_summary_contract_error_exits_2_without_traceback(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline, candidate = _write_pair(tmp_path, 5)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    code = main(
+        [
+            "compare",
+            "--baseline",
+            str(baseline),
+            "--candidate",
+            str(candidate),
+            "--github-summary",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "GITHUB_STEP_SUMMARY" in captured.err
+    assert "Traceback" not in captured.err
+    assert "Traceback" not in captured.out
+
+
+def test_compare_pr_comment_on_push_skips_without_token(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline, candidate = _write_pair(tmp_path, 5)
+    event = _write_event(
+        tmp_path / "push.json",
+        {"ref": "refs/heads/main", "after": IMMUTABLE},
+    )
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    code = main(
+        [
+            "compare",
+            "--baseline",
+            str(baseline),
+            "--candidate",
+            str(candidate),
+            "--github-pr-comment",
+            "--github-event-path",
+            str(event),
+            "--github-event-name",
+            "push",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 10
+    assert "Traceback" not in captured.err
+    assert "token" not in captured.err.lower()
+
+
 def test_compare_fork_guard_denies(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -107,6 +107,12 @@ def github_reporter_from_args(
     sticky_comment: bool,
     check_run: bool,
 ) -> GitHubReporter:
+    event = _optional_event(args)
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    pr_number = _pr_number(event)
+    # Push / dispatch have no issue number; skip the sticky comment cleanly.
+    if sticky_comment and pr_number is None:
+        sticky_comment = False
     token = None
     if sticky_comment or check_run:
         token = _token_from_env(str(args.github_token_env))
@@ -116,9 +122,6 @@ def github_reporter_from_args(
         if raw is None or not raw.strip():
             raise ContractError("GITHUB_STEP_SUMMARY is not configured")
         summary_path = Path(raw)
-    event = _optional_event(args)
-    repository = os.environ.get("GITHUB_REPOSITORY")
-    pr_number = _pr_number(event)
     # GITHUB_SHA is only needed for Check Runs; do not validate it for summary.
     head_sha = _head_sha(event) if check_run else None
     api_base = (

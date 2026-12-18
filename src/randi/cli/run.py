@@ -30,7 +30,9 @@ RUN_DESCRIPTION = (
     "subprocess (shell=False, scrubbed environment), score structured JSON output, "
     "optionally cache CaseResult metadata by immutable digests, inspect the change, "
     "and emit a GateReport. Raw holdout text and raw candidate output are never "
-    "written to reports. Commands are argv lists (split with shlex), never a shell."
+    "written to reports. Commands are argv lists (split with shlex), never a shell. "
+    "`--scorer deepeval` uses DeepEvalRunAdapter (optional `deepeval` install; "
+    "not a core runtime dependency)."
 )
 
 
@@ -109,7 +111,13 @@ def configure_run_parser(parser: argparse.ArgumentParser) -> None:
         "--scorer",
         choices=("json-exact", "deepeval"),
         default="json-exact",
-        help="Scorer (default: json-exact; deepeval is optional and injected)",
+        help=(
+            "Scorer used after isolated AppRunner execution (default: json-exact). "
+            "`deepeval` selects DeepEvalRunAdapter: install the optional `deepeval` "
+            "package separately (`pip install deepeval`); it is never a core "
+            "runtime dependency. Missing deepeval raises ContractError (exit 2). "
+            "Tests inject metric callables so they stay token-free."
+        ),
     )
     add_inspection_arguments(parser)
     add_github_report_arguments(parser)
@@ -162,11 +170,10 @@ def run_run(args: argparse.Namespace) -> int:
             policy=policy,
             tamper_findings=findings,
         )
+        return emit_report(args, report)
     except (ContractError, ValidationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    return emit_report(args, report)
 
 
 def _build_scorer(name: str) -> Scorer:
