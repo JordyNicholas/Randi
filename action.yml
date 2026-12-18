@@ -1,0 +1,120 @@
+name: Randi gate
+description: Run the Randi promotion gate and publish aggregates-only results.
+author: Jordy Nicholas
+
+inputs:
+  mode:
+    description: compare (pre-produced JSONL) or run (trusted vault execution)
+    required: false
+    default: compare
+  baseline:
+    description: Baseline JSONL path (compare) or baseline command (run)
+    required: true
+  candidate:
+    description: Candidate JSONL path (compare) or candidate command (run)
+    required: true
+  config:
+    description: Optional gate.toml path
+    required: false
+    default: ""
+  vault:
+    description: Sealed cases JSONL path (required when mode is run)
+    required: false
+    default: ""
+  source-format:
+    description: jsonl or deepeval import format (compare mode)
+    required: false
+    default: jsonl
+  scorer:
+    description: json-exact or deepeval (run mode; deepeval is optional)
+    required: false
+    default: json-exact
+  strict:
+    description: If true, INCONCLUSIVE (CLI exit 10) fails the job
+    required: false
+    default: "false"
+  github-pr-comment:
+    description: Upsert a sticky aggregates-only pull request comment
+    required: false
+    default: "true"
+  github-check-run:
+    description: Create a Check Run (best-effort unless required)
+    required: false
+    default: "false"
+  github-check-run-required:
+    description: If true, Check Run HTTP 403 fails the job
+    required: false
+    default: "false"
+  python-version:
+    description: Python version installed by setup-uv
+    required: false
+    default: "3.13"
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        python-version: ${{ inputs.python-version }}
+        enable-cache: true
+
+    - name: Install randi
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        uv pip install "$ACTION_PATH"
+
+    - name: Enforce fork policy
+      shell: bash
+      run: |
+        set -euo pipefail
+        randi check-github-event --event-path "$GITHUB_EVENT_PATH" --event-name "$GITHUB_EVENT_NAME"
+
+    - name: Run Randi gate
+      shell: bash
+      env:
+        RANDI_MODE: ${{ inputs.mode }}
+        RANDI_BASELINE: ${{ inputs.baseline }}
+        RANDI_CANDIDATE: ${{ inputs.candidate }}
+        RANDI_CONFIG: ${{ inputs.config }}
+        RANDI_VAULT: ${{ inputs.vault }}
+        RANDI_SOURCE_FORMAT: ${{ inputs.source-format }}
+        RANDI_SCORER: ${{ inputs.scorer }}
+        RANDI_STRICT: ${{ inputs.strict }}
+        RANDI_PR_COMMENT: ${{ inputs.github-pr-comment }}
+        RANDI_CHECK_RUN: ${{ inputs.github-check-run }}
+        RANDI_CHECK_RUN_REQUIRED: ${{ inputs.github-check-run-required }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [ "$RANDI_MODE" = "run" ]; then
+          args+=(run --vault "$RANDI_VAULT" --baseline "$RANDI_BASELINE" --candidate "$RANDI_CANDIDATE" --scorer "$RANDI_SCORER")
+        else
+          args+=(compare --baseline "$RANDI_BASELINE" --candidate "$RANDI_CANDIDATE" --source-format "$RANDI_SOURCE_FORMAT")
+        fi
+        args+=(--format github --github-summary)
+        if [ -n "$RANDI_CONFIG" ]; then
+          args+=(--config "$RANDI_CONFIG")
+        fi
+        if [ "$RANDI_PR_COMMENT" = "true" ]; then
+          args+=(--github-pr-comment)
+        fi
+        if [ "$RANDI_CHECK_RUN" = "true" ]; then
+          args+=(--github-check-run)
+        fi
+        if [ "$RANDI_CHECK_RUN_REQUIRED" = "true" ]; then
+          args+=(--github-check-run-required)
+        fi
+        set +e
+        randi "${args[@]}"
+        code=$?
+        set -e
+        exit_args=(github-exit --cli-exit "$code")
+        if [ "$RANDI_STRICT" = "true" ]; then
+          exit_args+=(--strict)
+        fi
+        randi "${exit_args[@]}"

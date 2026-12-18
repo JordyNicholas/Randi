@@ -1,0 +1,44 @@
+# Example: same-repo pull_request / push gate.
+# Copy to .github/workflows/ and pin JordyNicholas/Randi to a 40-character
+# commit SHA (SEC-05). This template uses `uses: ./` because it lives in the
+# Randi repository.
+#
+# Fork pull_request events fail closed (no holdout). Do not switch this
+# workflow to pull_request_target.
+
+name: Randi gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+concurrency:
+  group: randi-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: randi-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Randi
+        uses: ./
+        with:
+          mode: compare
+          baseline: examples/extraction_demo/baseline.jsonl
+          candidate: examples/extraction_demo/candidate_good.jsonl
+          config: examples/extraction_demo/gate.toml
+          github-pr-comment: "true"
+          github-check-run: "true"
+          strict: "false"

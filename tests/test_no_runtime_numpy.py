@@ -35,6 +35,7 @@ def test_domain_does_not_import_adapters_or_cli() -> None:
     forbidden_roots = {
         "subprocess",
         "sqlite3",
+        "urllib",
         "randi.adapters",
         "randi.cli",
         "randi.application",
@@ -57,7 +58,8 @@ def test_domain_does_not_import_adapters_or_cli() -> None:
                     node.module.startswith("randi.adapters")
                     or node.module.startswith("randi.cli")
                     or node.module.startswith("randi.application")
-                    or node.module in {"subprocess", "sqlite3"}
+                    or node.module in {"subprocess", "sqlite3", "urllib"}
+                    or node.module.startswith("urllib")
                 )
             ):
                 offenders.append(path.name)
@@ -83,7 +85,7 @@ def test_application_does_not_import_adapters() -> None:
     assert offenders == []
 
 
-def test_ports_define_v02_without_github_reporter() -> None:
+def test_ports_define_v02_including_github_reporter() -> None:
     import randi.ports as ports
 
     assert hasattr(ports, "EvalResultSource")
@@ -93,4 +95,4 @@ def test_ports_define_v02_without_github_reporter() -> None:
     assert hasattr(ports, "Scorer")
     assert hasattr(ports, "HoldoutVault")
     assert hasattr(ports, "ResultCache")
-    assert not hasattr(ports, "GitHubReporter")
+    assert hasattr(ports, "GitHubReporter")

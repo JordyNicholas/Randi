@@ -10,20 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import cast
 
 from pydantic import ValidationError
 
+from randi.adapters.deepeval_ids import is_positional_case_id
 from randi.domain.errors import ContractError
 from randi.domain.models import CaseResult, MetricResult, Split, Variant
 from randi.domain.paths import read_text_limited
 
-_POSITIONAL_ID = re.compile(
-    r"^(?:conversational_)?test_case_\d+$",
-    re.IGNORECASE,
-)
 _LEAKY_KEYS = frozenset(
     {
         "input",
@@ -190,14 +186,14 @@ def _require_case_id(raw: dict[str, object], *, index: int) -> str:
             "(top-level or additional_metadata/metadata); positional ids "
             "are rejected"
         )
-    if _POSITIONAL_ID.fullmatch(case_id):
+    if is_positional_case_id(case_id):
         raise ContractError(
             f"DeepEval test case {index}: positional case_id is not allowed"
         )
     name = raw.get("name")
     if (
         isinstance(name, str)
-        and _POSITIONAL_ID.fullmatch(name.strip())
+        and is_positional_case_id(name)
         and case_id == name.strip()
     ):
         raise ContractError(

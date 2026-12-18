@@ -119,6 +119,32 @@ def test_run_strict_and_allow_inconclusive_conflict(tmp_path: Path) -> None:
     assert code == 2
 
 
+def test_run_scorer_deepeval_without_package_exits_two(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _prepare(tmp_path, n=2)
+    code = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--query-state",
+            paths["state"],
+            "--baseline",
+            paths["baseline"],
+            "--candidate",
+            paths["candidate"],
+            "--scorer",
+            "deepeval",
+            "--timeout",
+            "10",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "deepeval is not installed" in captured.err
+
+
 def test_run_help_mentions_isolation(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["run", "--help"])

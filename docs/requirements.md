@@ -25,8 +25,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | FR-15 | Isolated `AppRunner` runs baseline and candidate, k trials, trusted context | M3 | 0002, 0007 |
 | FR-16 | `SqliteCache` keyed by immutable digests | M3 | 0006, 0007 |
 | FR-17 | `HoldoutVault` with query counter | M3 | 0002, 0007 |
-| FR-18 | DeepEvalAdapter **run** mode in the trusted job | v0.2 / M4 | 0002 |
-| FR-19 | Thin GitHub Action wraps the CLI, comments aggregates, applies fork policy | v0.2 / M4 | 0001, 0005, 0006 |
+| FR-18 | DeepEvalAdapter **run** mode in the trusted job | M4 | 0002, 0008 |
+| FR-19 | Thin GitHub Action wraps the CLI, comments aggregates, applies fork policy | M4 | 0001, 0005, 0006, 0008 |
 | FR-20 | Optimizer loop (DSPy/GEPA) as a demo/consumer, not as the gate | v0.3 | 0001 |
 | FR-21 | MCP server exposes aggregates only, with Thresholdout/Ladder query budget | v0.3 | 0001 |
 
@@ -46,7 +46,7 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | NFR-10 | Closed `StrEnum`s: `TamperCode`, `ReasonCode`, `WarningCode` | M1 | 0003 |
 | NFR-11 | `GateReport` always prints conservative defaults: `alpha=0.05`, `delta_min=0.0` (APPROVE iff `ci_low > 0`), `margin_noninf=0.0`, `min_cases=30`, `max_infra_error_rate=0.0` | M1 | 0005 |
 | NFR-12 | CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra; `--strict` `10→20`; `--allow-inconclusive` `10→0` | M1 | 0005 |
-| NFR-13 | v0.2 Action treats exit `10` as a non-blocking warning by default | v0.2 | 0005 |
+| NFR-13 | v0.2 Action treats exit `10` as a non-blocking warning by default | M4 | 0005, 0008 |
 | NFR-14 | Deterministic stats: same inputs + `seed=42` ⇒ same CI / p-values | M1 | 0004 |
 | NFR-15 | Conventional Commits; TDD; verification-before-completion ([style-guide.md](style-guide.md)) | M0 | — |
 
@@ -54,7 +54,7 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 
 | ID | Control | Milestone | ADR |
 |---|---|---|---|
-| SEC-01 | Fork PR holdout runs only via maintainer trigger on an immutable commit SHA; never `pull_request_target` + untrusted checkout | v0.2 | 0006 |
+| SEC-01 | Fork PR holdout runs only via maintainer trigger on an immutable commit SHA; never `pull_request_target` + untrusted checkout | M4 | 0006, 0008 |
 | SEC-02 | Candidate subprocess is isolated: no vault, no LLM secrets, no gate credentials | M3 | 0006, 0007 |
 | SEC-03 | All subprocess invocations use `shell=False` | M2 / M3 | 0006, 0007 |
 | SEC-04 | Result cache is trust-isolated and keyed by immutable digests | M3 | 0006, 0007 |
@@ -83,6 +83,6 @@ Not requirements until measured. Do not invent a pass/fail.
 
 | # | Item | Validate in |
 |---|---|---|
-| 1 | GitHub Actions secret size limit, and whether a check conclusion can be `neutral` | v0.2 |
+| 1 | GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4**; job exit codes are a separate control | M4 |
 | 2 | HMAC shingle false-positive rate on standard phrases (mechanism in M2; FPR **not** empirically calibrated) | M2 |
 | 3 | PyPI package name claim for `randi` | before v0.1 release |

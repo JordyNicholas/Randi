@@ -1,4 +1,4 @@
-"""Hexagonal ports (`typing.Protocol`). GitHubReporter is M4 / the Action (ADR 0002)."""
+"""Hexagonal ports (`typing.Protocol`). GitHubReporter is M4 (ADR 0002)."""
 
 from __future__ import annotations
 
@@ -71,6 +71,14 @@ class HoldoutVault(Protocol):
     def consume_query(self) -> int: ...
 
 
+class GitHubReporter(Protocol):
+    """Publish aggregates-only reports to GitHub (Action). Zero holdout text."""
+
+    def render(self, report: GateReport) -> str: ...
+
+    def publish(self, report: GateReport) -> None: ...
+
+
 class ResultCache(Protocol):
     """Per-trial cache keyed by immutable SHA-256 digests. Stores CaseResult only."""
 
@@ -100,6 +108,7 @@ __all__ = [
     "AppRunner",
     "ChangeInspector",
     "EvalResultSource",
+    "GitHubReporter",
     "HoldoutVault",
     "InvocationOutcome",
     "Reporter",

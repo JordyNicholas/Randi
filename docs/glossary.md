@@ -61,4 +61,4 @@ Not enough evidence to APPROVE, and no BLOCK rule fired. CLI exit `10` by defaul
 
 ## Unverified items
 
-See [requirements.md](requirements.md): (1) Actions secret size / `neutral` conclusion, (2) HMAC shingle false-positive rate, (3) PyPI name `randi`.
+See [requirements.md](requirements.md): (1) Actions secret size (48 KB) and Check Run `neutral` — verified in M4; job exits are separate, (2) HMAC shingle false-positive rate, (3) PyPI name `randi`.
