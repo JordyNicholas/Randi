@@ -2,15 +2,45 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
+from tests.helpers import case_result
 from tests.run_support import ENV_DUMP_SCRIPT, TIMEOUT_SCRIPT, write_script
 
 from randi.adapters.env_scrub import looks_like_secret_name
+from randi.adapters.sqlite_cache import SqliteCache
 from randi.adapters.subprocess_runner import SubprocessAppRunner
+from randi.domain.digests import sha256_json
 from randi.domain.errors import ContractError
+from randi.domain.infra import CACHE_SCHEMA_VERSION
+
+IGNORE_STDIN_SCRIPT = """\
+import time
+
+time.sleep(30)
+"""
+
+GRANDCHILD_HOLDS_STDOUT_SCRIPT = """\
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.stdout.write(json.dumps({"ok": True}))
+sys.stdout.flush()
+child = os.fork()
+if child == 0:
+    time.sleep(60)
+    os._exit(0)
+Path(__file__).with_name("grandchild.pid").write_text(str(child), encoding="utf-8")
+os._exit(0)
+"""
 
 
 def test_string_argv_is_rejected_not_shelled(tmp_path: Path) -> None:
@@ -94,3 +124,139 @@ def test_runner_digest_changes_when_script_changes(tmp_path: Path) -> None:
     runner2 = SubprocessAppRunner(timeout_seconds=2, max_output_bytes=1024)
     second = runner2.runner_digest(argv)
     assert first != second
+
+
+def test_non_finite_timeout_is_contract_error() -> None:
+    with pytest.raises(ContractError, match="positive finite"):
+        SubprocessAppRunner(timeout_seconds=float("nan"))
+    with pytest.raises(ContractError, match="positive finite"):
+        SubprocessAppRunner(timeout_seconds=float("inf"))
+    with pytest.raises(ContractError, match="positive finite"):
+        SubprocessAppRunner(timeout_seconds=0.0)
+
+
+def test_large_stdin_timeout_does_not_hang(tmp_path: Path) -> None:
+    script = write_script(tmp_path, "ignore_stdin.py", IGNORE_STDIN_SCRIPT)
+    runner = SubprocessAppRunner(timeout_seconds=0.8, max_output_bytes=4096)
+    payload = b"x" * (300 * 1024)
+    started = time.perf_counter()
+    outcome = runner.invoke([sys.executable, str(script)], payload)
+    elapsed = time.perf_counter() - started
+    assert outcome.timed_out is True
+    assert elapsed < 5.0
+
+
+def test_grandchild_holding_stdout_does_not_drop_output(tmp_path: Path) -> None:
+    script = write_script(tmp_path, "hold_stdout.py", GRANDCHILD_HOLDS_STDOUT_SCRIPT)
+    runner = SubprocessAppRunner(timeout_seconds=5, max_output_bytes=65536)
+    started = time.perf_counter()
+    outcome = runner.invoke([sys.executable, str(script)], b"")
+    elapsed = time.perf_counter() - started
+    assert elapsed < 5.0
+    assert b'"ok": true' in outcome.stdout.lower() or b'"ok":true' in outcome.stdout
+    pid_path = tmp_path / "grandchild.pid"
+    assert pid_path.is_file()
+    grandchild = int(pid_path.read_text(encoding="utf-8"))
+    deadline = time.perf_counter() + 2.0
+    alive = True
+    while time.perf_counter() < deadline:
+        try:
+            os.kill(grandchild, 0)
+        except OSError:
+            alive = False
+            break
+        time.sleep(0.05)
+    assert alive is False
+
+
+def test_path_resolved_executable_digest_and_cache_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_a = tmp_path / "bin_a"
+    bin_b = tmp_path / "bin_b"
+    bin_a.mkdir()
+    bin_b.mkdir()
+    _write_tool(bin_a / "tool", "echo a\n")
+    _write_tool(bin_b / "tool", "echo b\n")
+    monkeypatch.delenv("PATH", raising=False)
+    runner_a = SubprocessAppRunner(
+        timeout_seconds=2, max_output_bytes=1024, extra_env={"PATH": str(bin_a)}
+    )
+    runner_b = SubprocessAppRunner(
+        timeout_seconds=2, max_output_bytes=1024, extra_env={"PATH": str(bin_b)}
+    )
+    argv = ["tool"]
+    digest_a = runner_a.runner_digest(argv)
+    digest_b = runner_b.runner_digest(argv)
+    assert digest_a != digest_b
+    cache = SqliteCache(tmp_path / "cache.sqlite")
+    row = case_result()
+    case_digest = sha256_json("path-tool-case")
+    scorer_digest = sha256_json("path-tool-scorer")
+    cache.put(
+        case_digest=case_digest,
+        runner_digest=digest_a,
+        scorer_digest=scorer_digest,
+        trial_index=0,
+        schema_version=CACHE_SCHEMA_VERSION,
+        result=row,
+    )
+    assert (
+        cache.get(
+            case_digest=case_digest,
+            runner_digest=digest_a,
+            scorer_digest=scorer_digest,
+            trial_index=0,
+            schema_version=CACHE_SCHEMA_VERSION,
+        )
+        is not None
+    )
+    assert (
+        cache.get(
+            case_digest=case_digest,
+            runner_digest=digest_b,
+            scorer_digest=scorer_digest,
+            trial_index=0,
+            schema_version=CACHE_SCHEMA_VERSION,
+        )
+        is None
+    )
+
+
+def test_inherited_allowlist_env_changes_digest_and_cache_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LANG", "C")
+    runner_c = SubprocessAppRunner(timeout_seconds=2, max_output_bytes=1024)
+    digest_c = runner_c.runner_digest([sys.executable])
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    runner_en = SubprocessAppRunner(timeout_seconds=2, max_output_bytes=1024)
+    digest_en = runner_en.runner_digest([sys.executable])
+    assert digest_c != digest_en
+    cache = SqliteCache(tmp_path / "cache.sqlite")
+    row = case_result()
+    case_digest = sha256_json("lang-case")
+    scorer_digest = sha256_json("lang-scorer")
+    cache.put(
+        case_digest=case_digest,
+        runner_digest=digest_c,
+        scorer_digest=scorer_digest,
+        trial_index=0,
+        schema_version=CACHE_SCHEMA_VERSION,
+        result=row,
+    )
+    assert (
+        cache.get(
+            case_digest=case_digest,
+            runner_digest=digest_en,
+            scorer_digest=scorer_digest,
+            trial_index=0,
+            schema_version=CACHE_SCHEMA_VERSION,
+        )
+        is None
+    )
+
+
+def _write_tool(path: Path, body: str) -> None:
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

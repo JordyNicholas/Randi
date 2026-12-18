@@ -72,6 +72,13 @@ def test_invalid_row_error_omits_raw_line(tmp_path: Path) -> None:
     assert HOLDOUT_PHRASE not in str(exc_info.value)
 
 
+def test_corrupt_query_state_is_contract_error(tmp_path: Path) -> None:
+    state = tmp_path / "state.sqlite"
+    state.write_bytes(b"this is not a sqlite database")
+    with pytest.raises(ContractError):
+        JsonlHoldoutVault(write_vault(tmp_path / "vault.jsonl", 1), state)
+
+
 def test_duplicate_case_id_is_contract_error(tmp_path: Path) -> None:
     path = tmp_path / "vault.jsonl"
     line = (

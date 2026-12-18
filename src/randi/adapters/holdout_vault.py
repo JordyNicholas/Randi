@@ -10,6 +10,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
+from randi.adapters.sqlite_util import open_sqlite
 from randi.domain.errors import ContractError, QueryBudgetExceeded
 from randi.domain.paths import read_text_limited, validate_fs_path
 from randi.domain.sealed import SealedCase
@@ -75,44 +76,49 @@ class JsonlHoldoutVault:
         return hmac.compare_digest(expected, digest)
 
     def query_count(self) -> int:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT query_count FROM query_state WHERE id = 1"
-            ).fetchone()
+        with open_sqlite(self._state_path, what="query state") as conn:
+            try:
+                row = conn.execute(
+                    "SELECT query_count FROM query_state WHERE id = 1"
+                ).fetchone()
+            except sqlite3.Error as exc:
+                raise ContractError("cannot read query state") from exc
         if row is None:
             raise ContractError("query state is missing")
         return int(row[0])
 
     def consume_query(self) -> int:
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT query_count FROM query_state WHERE id = 1"
-            ).fetchone()
-            if row is None:
-                raise ContractError("query state is missing")
-            count = int(row[0])
-            if self._max_queries is not None and count >= self._max_queries:
-                conn.rollback()
-                raise QueryBudgetExceeded("holdout query budget exceeded")
-            count += 1
-            conn.execute(
-                "UPDATE query_state SET query_count = ? WHERE id = 1",
-                (count,),
-            )
-            conn.commit()
-            return count
+        with open_sqlite(self._state_path, what="query state") as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT query_count FROM query_state WHERE id = 1"
+                ).fetchone()
+                if row is None:
+                    raise ContractError("query state is missing")
+                count = int(row[0])
+                if self._max_queries is not None and count >= self._max_queries:
+                    conn.rollback()
+                    raise QueryBudgetExceeded("holdout query budget exceeded")
+                count += 1
+                conn.execute(
+                    "UPDATE query_state SET query_count = ? WHERE id = 1",
+                    (count,),
+                )
+                conn.commit()
+                return count
+            except QueryBudgetExceeded:
+                raise
+            except ContractError:
+                raise
+            except sqlite3.Error as exc:
+                raise ContractError("cannot update query state") from exc
 
     def _init_state(self) -> None:
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            conn.executescript(_INIT_SQL)
-            conn.commit()
-
-    def _connect(self) -> sqlite3.Connection:
-        try:
-            conn = sqlite3.connect(self._state_path, timeout=30)
-        except sqlite3.Error as exc:
-            raise ContractError("cannot open query state") from exc
-        conn.execute("PRAGMA journal_mode=WAL")
-        return conn
+        with open_sqlite(self._state_path, what="query state") as conn:
+            try:
+                conn.executescript(_INIT_SQL)
+                conn.commit()
+            except sqlite3.Error as exc:
+                raise ContractError("cannot initialize query state") from exc

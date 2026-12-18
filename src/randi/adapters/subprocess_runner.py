@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -18,6 +20,8 @@ from randi.domain.errors import ContractError
 from randi.ports import InvocationOutcome
 
 _READ_CHUNK = 4096
+_STDIN_CHUNK = 65536
+_JOIN_GRACE_SECONDS = 1.0
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 _DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
 
@@ -31,8 +35,8 @@ class SubprocessAppRunner:
         extra_allowlist: Sequence[str] = (),
         extra_env: Mapping[str, str] | None = None,
     ) -> None:
-        if timeout_seconds <= 0:
-            raise ContractError("timeout_seconds must be positive")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ContractError("timeout_seconds must be a positive finite number")
         if max_output_bytes < 1:
             raise ContractError("max_output_bytes must be >= 1")
         self._timeout_seconds = timeout_seconds
@@ -50,7 +54,11 @@ class SubprocessAppRunner:
         stdout_buf = bytearray()
         stderr_buf = bytearray()
         truncated = threading.Event()
+        stop_stdin = threading.Event()
+        stdout_done = threading.Event()
+        stderr_done = threading.Event()
         started = time.perf_counter()
+        deadline = started + self._timeout_seconds
         with tempfile.TemporaryDirectory(prefix="randi-run-") as tmp:
             try:
                 proc: subprocess.Popen[bytes] = subprocess.Popen(
@@ -62,6 +70,7 @@ class SubprocessAppRunner:
                     env=self._env,
                     cwd=tmp,
                     start_new_session=True,
+                    bufsize=0,
                 )
             except OSError:
                 return InvocationOutcome(
@@ -77,35 +86,60 @@ class SubprocessAppRunner:
 
             def kill() -> None:
                 truncated.set()
+                stop_stdin.set()
                 _kill_process_group(proc)
 
             stdout_thread = threading.Thread(
-                target=_pump,
-                args=(proc.stdout, stdout_buf, self._max_output_bytes, kill),
+                target=_pump_until_done,
+                args=(
+                    proc.stdout,
+                    stdout_buf,
+                    self._max_output_bytes,
+                    kill,
+                    stdout_done,
+                ),
                 daemon=True,
             )
             stderr_thread = threading.Thread(
-                target=_pump,
-                args=(proc.stderr, stderr_buf, self._max_output_bytes, kill),
+                target=_pump_until_done,
+                args=(
+                    proc.stderr,
+                    stderr_buf,
+                    self._max_output_bytes,
+                    kill,
+                    stderr_done,
+                ),
+                daemon=True,
+            )
+            stdin_thread = threading.Thread(
+                target=_feed_stdin,
+                args=(proc.stdin, stdin, stop_stdin),
                 daemon=True,
             )
             stdout_thread.start()
             stderr_thread.start()
+            stdin_thread.start()
             timed_out = False
+            remaining = deadline - time.perf_counter()
             try:
-                if proc.stdin is not None:
-                    with contextlib.suppress(OSError):
-                        proc.stdin.write(stdin)
-                    with contextlib.suppress(OSError):
-                        proc.stdin.close()
-                proc.wait(timeout=self._timeout_seconds)
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(parts, self._timeout_seconds)
+                proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
                 timed_out = True
+                stop_stdin.set()
                 _kill_process_group(proc)
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=1)
-            stdout_thread.join(timeout=1)
-            stderr_thread.join(timeout=1)
+                    proc.wait(timeout=_JOIN_GRACE_SECONDS)
+            else:
+                stop_stdin.set()
+                _kill_process_group(proc)
+            stdin_thread.join(timeout=_JOIN_GRACE_SECONDS)
+            stdout_thread.join(timeout=_JOIN_GRACE_SECONDS)
+            stderr_thread.join(timeout=_JOIN_GRACE_SECONDS)
+            pumps_finished = stdout_done.is_set() and stderr_done.is_set()
+            if not pumps_finished:
+                truncated.set()
             returncode = proc.returncode
             return InvocationOutcome(
                 returncode=returncode,
@@ -118,35 +152,44 @@ class SubprocessAppRunner:
 
     def runner_digest(self, argv: Sequence[str]) -> str:
         parts = _require_argv(argv)
-        artifacts = [self._file_digest(part) for part in parts]
+        artifacts = [
+            self._artifact_digest(part, resolve_on_path=(index == 0))
+            for index, part in enumerate(parts)
+        ]
         return sha256_json(
             {
                 "argv": parts,
                 "timeout_seconds": self._timeout_seconds,
                 "max_output_bytes": self._max_output_bytes,
-                "env_allowlist": sorted({*self._extra_allowlist}),
-                "extra_env": {
-                    name: self._extra_env[name] for name in sorted(self._extra_env)
-                },
+                "env": {name: self._env[name] for name in sorted(self._env)},
                 "artifacts": artifacts,
             }
         )
 
-    def _file_digest(self, part: str) -> str:
+    def _artifact_digest(self, part: str, *, resolve_on_path: bool) -> str:
         path = Path(part)
         try:
-            if not path.is_file():
-                return ""
-            stat = path.stat()
-            key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
-            cached = self._file_digest_cache.get(key)
-            if cached is not None:
-                return cached
-            digest = sha256_hex(path.read_bytes())
-            self._file_digest_cache[key] = digest
-            return digest
+            if path.is_file():
+                return self._hash_file(path)
+            if resolve_on_path:
+                found = shutil.which(part, path=self._env.get("PATH") or "")
+                if found is not None:
+                    resolved = Path(found)
+                    if resolved.is_file():
+                        return self._hash_file(resolved)
         except OSError:
             return ""
+        return ""
+
+    def _hash_file(self, path: Path) -> str:
+        stat = path.stat()
+        key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+        cached = self._file_digest_cache.get(key)
+        if cached is not None:
+            return cached
+        digest = sha256_hex(path.read_bytes())
+        self._file_digest_cache[key] = digest
+        return digest
 
 
 def _require_argv(argv: Sequence[str]) -> list[str]:
@@ -170,6 +213,43 @@ def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
             proc.kill()
 
 
+def _feed_stdin(
+    stream: IO[bytes] | None, payload: bytes, stop: threading.Event
+) -> None:
+    if stream is None:
+        return
+    try:
+        offset = 0
+        while offset < len(payload):
+            if stop.is_set():
+                return
+            try:
+                written = os.write(
+                    stream.fileno(), payload[offset : offset + _STDIN_CHUNK]
+                )
+            except OSError:
+                return
+            if written <= 0:
+                return
+            offset += written
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
+def _pump_until_done(
+    stream: IO[bytes],
+    bucket: bytearray,
+    limit: int,
+    kill: Callable[[], None],
+    done: threading.Event,
+) -> None:
+    try:
+        _pump(stream, bucket, limit, kill)
+    finally:
+        done.set()
+
+
 def _pump(
     stream: IO[bytes],
     bucket: bytearray,
@@ -177,8 +257,15 @@ def _pump(
     kill: Callable[[], None],
 ) -> None:
     try:
+        fd = stream.fileno()
+    except OSError:
+        return
+    try:
         while True:
-            chunk = stream.read(_READ_CHUNK)
+            try:
+                chunk = os.read(fd, _READ_CHUNK)
+            except OSError:
+                return
             if not chunk:
                 return
             remaining = limit - len(bucket)

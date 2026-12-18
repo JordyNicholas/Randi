@@ -37,7 +37,7 @@ Chosen option: **"Scrubbed subprocess + digest-keyed SQLite cache + fail-closed 
 ### Consequences
 
 * Good, because the child environment is constructed from an explicit allowlist (`PATH` and locale variables by default) plus caller-supplied non-secret names/values. Names that look like secrets (`RANDI_*`, `GATE_*`, `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `HMAC`, `CREDENTIAL`, `VAULT`, `PRIVATE`) are refused.
-* Good, because cache keys are `case_digest`, `runner_digest` (argv + file contents + timeout/byte cap + env spec), `scorer_digest`, `trial_index`, and `schema_version`. Changing case payload, the candidate artifact, or the scorer spec is a miss.
+* Good, because cache keys are `case_digest`, `runner_digest` (argv + resolved executable bytes + file-argument bytes + timeout/byte cap + the actual scrubbed child env, including `PATH`), `scorer_digest`, `trial_index`, and `schema_version`. Changing case payload, a PATH-resolved binary, an inherited allowlisted env value, or the scorer spec is a miss.
 * Good, because budget exhaustion raises `QueryBudgetExceeded` (a `ContractError`) and the CLI exits `2` without a report that could leak identifiers.
 * Bad, because a small holdout with `--max-queries` set low will error instead of returning INCONCLUSIVE. The GitHub Action (M4) may map that exit differently; this CLI contract stays fail-closed.
 * Bad, because hashing command artifacts on each `runner_digest` call costs I/O. File hashes are memoized by `(path, mtime, size)` only.
@@ -80,6 +80,10 @@ Ports added in M3: `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. `GitHub
 
 Default child env allowlist: `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, `TZ`. The CLI `--pass-env` and `--set-env` extend that set and are still subject to the secret-name refusal.
 
-Per-invocation timeout and independent stdout/stderr byte caps kill a hung or flooding candidate. The child `cwd` is an empty temporary directory so relative reads do not start next to the vault file.
+Per-invocation timeout covers stdin write, `wait`, and output pumps on one deadline. Stdin is fed from a daemon thread so a candidate that never reads a large payload cannot hang the gate. Output is read with `os.read` (available-byte semantics, not `BufferedReader.read(4096)`). After the direct child exits, the runner kills the child's process group so grandchildren cannot hold stdout open; if pumps do not reach EOF in the grace period, the outcome is truncated (fail-closed), not a silent empty success.
+
+The child `cwd` is an empty temporary directory so relative reads do not start next to the vault file.
+
+The query-counter SQLite file (default `<vault>.queries.sqlite`) is not HMAC-protected. Resetting or deleting it resets the budget. Isolation is the trusted job's OS user and filesystem permissions; a candidate running as that same user can still touch the file if it learns the path. Do not pass the path to the child.
 
 Related: [ADR 0002](0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0003](0003-pydantic-domain-contracts-and-zero-leak.md), [ADR 0005](0005-decision-policy-precedence-and-exit-codes.md), [ADR 0006](0006-change-inspector-and-security-controls.md).

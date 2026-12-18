@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from randi.adapters.sqlite_util import open_sqlite
 from randi.domain.digests import require_digest
 from randi.domain.errors import ContractError
 from randi.domain.infra import CACHE_SCHEMA_VERSION
@@ -32,16 +33,19 @@ class SqliteCache:
     def __init__(self, path: Path) -> None:
         self._path = validate_fs_path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            version_row = conn.execute("PRAGMA user_version").fetchone()
-            if version_row is None:
-                raise ContractError("cache schema mismatch")
-            user_version = int(version_row[0])
-            if user_version not in (0, CACHE_SCHEMA_VERSION):
-                raise ContractError("cache schema mismatch")
-            conn.executescript(_CREATE_SQL)
-            conn.execute(f"PRAGMA user_version = {CACHE_SCHEMA_VERSION}")
-            conn.commit()
+        with open_sqlite(self._path, what="result cache") as conn:
+            try:
+                version_row = conn.execute("PRAGMA user_version").fetchone()
+                if version_row is None:
+                    raise ContractError("cache schema mismatch")
+                user_version = int(version_row[0])
+                if user_version not in (0, CACHE_SCHEMA_VERSION):
+                    raise ContractError("cache schema mismatch")
+                conn.executescript(_CREATE_SQL)
+                conn.execute(f"PRAGMA user_version = {CACHE_SCHEMA_VERSION}")
+                conn.commit()
+            except sqlite3.Error as exc:
+                raise ContractError("cannot initialize result cache") from exc
 
     def get(
         self,
@@ -59,24 +63,27 @@ class SqliteCache:
             trial_index=trial_index,
             schema_version=schema_version,
         )
-        with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT result_json FROM cached_results
-                WHERE case_digest = ?
-                  AND runner_digest = ?
-                  AND scorer_digest = ?
-                  AND trial_index = ?
-                  AND schema_version = ?
-                """,
-                (
-                    case_digest,
-                    runner_digest,
-                    scorer_digest,
-                    trial_index,
-                    schema_version,
-                ),
-            ).fetchone()
+        with open_sqlite(self._path, what="result cache") as conn:
+            try:
+                row = conn.execute(
+                    """
+                    SELECT result_json FROM cached_results
+                    WHERE case_digest = ?
+                      AND runner_digest = ?
+                      AND scorer_digest = ?
+                      AND trial_index = ?
+                      AND schema_version = ?
+                    """,
+                    (
+                        case_digest,
+                        runner_digest,
+                        scorer_digest,
+                        trial_index,
+                        schema_version,
+                    ),
+                ).fetchone()
+            except sqlite3.Error as exc:
+                raise ContractError("cannot read cache") from exc
         if row is None:
             return None
         payload = row[0]
@@ -105,7 +112,7 @@ class SqliteCache:
             schema_version=schema_version,
         )
         payload = result.model_dump_json()
-        with self._connect() as conn:
+        with open_sqlite(self._path, what="result cache") as conn:
             try:
                 conn.execute(
                     """
@@ -126,14 +133,6 @@ class SqliteCache:
                 conn.commit()
             except sqlite3.Error as exc:
                 raise ContractError("cannot write cache") from exc
-
-    def _connect(self) -> sqlite3.Connection:
-        try:
-            conn = sqlite3.connect(self._path, timeout=30)
-        except sqlite3.Error as exc:
-            raise ContractError("cannot open result cache") from exc
-        conn.execute("PRAGMA journal_mode=WAL")
-        return conn
 
 
 class NullCache:

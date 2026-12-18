@@ -146,6 +146,13 @@ def test_schema_mismatch_fails_closed(tmp_path: Path) -> None:
         SqliteCache(path)
 
 
+def test_corrupt_cache_file_is_contract_error(tmp_path: Path) -> None:
+    path = tmp_path / "cache.sqlite"
+    path.write_bytes(b"this is not a sqlite database")
+    with pytest.raises(ContractError):
+        SqliteCache(path)
+
+
 def test_stored_json_has_no_holdout_text_or_output_field(tmp_path: Path) -> None:
     cache = SqliteCache(tmp_path / "cache.sqlite")
     row = case_result(passed=None, error="timeout")
