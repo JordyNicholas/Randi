@@ -36,6 +36,7 @@ def test_runtime_depends_on_pydantic_only() -> None:
     assert "pydantic" in names
     assert "numpy" not in names
     assert "scipy" not in names
+    assert "deepeval" not in names
 
 
 def _requirement_name(requirement: str) -> str:

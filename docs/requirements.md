@@ -84,5 +84,5 @@ Not requirements until measured. Do not invent a pass/fail.
 | # | Item | Validate in |
 |---|---|---|
 | 1 | GitHub Actions secret size limit, and whether a check conclusion can be `neutral` | v0.2 |
-| 2 | HMAC shingle false-positive rate on standard phrases | M2 |
+| 2 | HMAC shingle false-positive rate on standard phrases (mechanism in M2; FPR **not** empirically calibrated) | M2 |
 | 3 | PyPI package name claim for `randi` | before v0.1 release |

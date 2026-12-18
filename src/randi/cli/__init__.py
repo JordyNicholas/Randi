@@ -12,6 +12,12 @@ from randi.cli.compare import (
     configure_compare_parser,
     run_compare,
 )
+from randi.cli.fingerprint import (
+    FINGERPRINT_DESCRIPTION,
+    FINGERPRINT_HELP,
+    configure_fingerprint_parser,
+    run_fingerprint,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
         description=COMPARE_DESCRIPTION,
     )
     configure_compare_parser(compare)
+    fingerprint = subparsers.add_parser(
+        "fingerprint",
+        help=FINGERPRINT_HELP,
+        description=FINGERPRINT_DESCRIPTION,
+    )
+    configure_fingerprint_parser(fingerprint)
     return parser
 
 
@@ -45,5 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.command == "compare":
         return run_compare(args)
+    if args.command == "fingerprint":
+        return run_fingerprint(args)
     parser.print_help()
     return 0

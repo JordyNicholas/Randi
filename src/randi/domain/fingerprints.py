@@ -1,0 +1,331 @@
+"""Keyed HMAC-SHA256 vault fingerprints (ADR 0006).
+
+Normalization and shingle parameters are experimental. The false-positive
+rate of HMAC shingles on standard phrases has **not** been empirically
+calibrated on a real production corpus.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import unicodedata
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Self, cast
+
+from pydantic import Field, field_validator, model_validator
+
+from randi.domain.errors import ContractError
+from randi.domain.models import DomainModel, Split
+from randi.domain.paths import (
+    MAX_INPUT_BYTES,
+    MAX_TOKENS_PER_TEXT,
+    read_text_limited,
+    validate_fs_path,
+)
+
+DEFAULT_SHINGLE_SIZE = 5
+MIN_HMAC_KEY_BYTES = 16
+DEFAULT_HMAC_KEY_ENV = "RANDI_HMAC_KEY"
+
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_BOILERPLATE = re.compile(r"[\-=_*#|~`]{2,}")
+_SPLITS: tuple[Split, ...] = ("holdout", "canary", "visible")
+
+
+class VaultFingerprints(DomainModel):
+    """Keyed shingle digests per split. No raw text is stored."""
+
+    shingle_size: int = Field(default=DEFAULT_SHINGLE_SIZE, ge=1, le=32)
+    split_digests: dict[Split, tuple[str, ...]] = Field(
+        default_factory=lambda: {"holdout": (), "canary": (), "visible": ()}
+    )
+
+    @field_validator("split_digests", mode="before")
+    @classmethod
+    def _coerce_digest_collections(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        coerced: dict[object, object] = {}
+        raw = cast(dict[object, object], value)
+        for key, item in raw.items():
+            if isinstance(item, (set, frozenset, list, tuple)):
+                unique = sorted(
+                    {_normalize_digest(entry) for entry in cast(Iterable[object], item)}
+                )
+                coerced[key] = tuple(unique)
+            else:
+                coerced[key] = item
+        return coerced
+
+    @field_validator("split_digests")
+    @classmethod
+    def _validate_digest_values(
+        cls, value: dict[Split, tuple[str, ...]]
+    ) -> dict[Split, tuple[str, ...]]:
+        for split, digests in value.items():
+            for digest in digests:
+                if not _HEX64.fullmatch(digest):
+                    raise ValueError(
+                        f"{split} fingerprint digest must be 64 lowercase hex chars"
+                    )
+        return value
+
+    @model_validator(mode="after")
+    def _require_known_splits(self) -> Self:
+        filled: dict[Split, tuple[str, ...]] = {
+            "holdout": tuple(self.split_digests.get("holdout", ())),
+            "canary": tuple(self.split_digests.get("canary", ())),
+            "visible": tuple(self.split_digests.get("visible", ())),
+        }
+        extra = set(self.split_digests) - set(filled)
+        if extra:
+            raise ValueError("split_digests keys must be visible, holdout, or canary")
+        if dict(self.split_digests) == filled:
+            return self
+        return self.model_copy(update={"split_digests": filled})
+
+    def digest_set(self, split: Split) -> frozenset[str]:
+        return frozenset(self.split_digests.get(split, ()))
+
+    @classmethod
+    def load(cls, path: Path) -> VaultFingerprints:
+        text = read_text_limited(path, what="fingerprints")
+        try:
+            payload: object = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ContractError("fingerprints JSON is malformed") from exc
+        _assert_no_raw_text_payload(payload)
+        try:
+            loaded = cls.model_validate(payload)
+        except Exception as exc:
+            raise ContractError("fingerprints JSON does not match schema") from exc
+        return loaded
+
+    def to_json(self) -> str:
+        payload = self.model_dump(mode="json")
+        _assert_no_raw_text_payload(payload)
+        data = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+        if len(data.encode("utf-8")) > MAX_INPUT_BYTES:
+            raise ContractError("fingerprints JSON exceeds size limit")
+        return data
+
+    def save(self, path: Path) -> None:
+        validate_fs_path(path)
+        path.write_text(self.to_json(), encoding="utf-8")
+
+
+def normalize_text(text: str) -> str:
+    """Unicode NFKC, lowercase, strip punctuation/boilerplate, collapse space."""
+    if "\x00" in text:
+        raise ContractError("text contains a null byte")
+    normalized = unicodedata.normalize("NFKC", text)
+    normalized = _BOILERPLATE.sub(" ", normalized)
+    pieces: list[str] = []
+    for char in normalized:
+        if char.isalnum() or char.isspace():
+            pieces.append(char)
+        else:
+            pieces.append(" ")
+    collapsed = re.sub(r"\s+", " ", "".join(pieces)).strip().lower()
+    return collapsed
+
+
+def tokenize(text: str) -> tuple[str, ...]:
+    collapsed = normalize_text(text)
+    if not collapsed:
+        return ()
+    tokens = tuple(collapsed.split(" "))
+    if len(tokens) > MAX_TOKENS_PER_TEXT:
+        raise ContractError("text exceeds shingle token limit")
+    return tokens
+
+
+def iter_shingles(text: str, shingle_size: int) -> tuple[str, ...]:
+    """Word n-gram shingles. Short texts yield a single full-token shingle."""
+    if shingle_size < 1:
+        raise ContractError("shingle_size must be >= 1")
+    tokens = tokenize(text)
+    if not tokens:
+        return ()
+    if len(tokens) <= shingle_size:
+        return (" ".join(tokens),)
+    return tuple(
+        " ".join(tokens[index : index + shingle_size])
+        for index in range(len(tokens) - shingle_size + 1)
+    )
+
+
+def hmac_shingle_digest(key: bytes, shingle: str) -> str:
+    require_hmac_key(key)
+    return hmac.new(key, shingle.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def hex_digests_equal(left: str, right: str) -> bool:
+    """Constant-time compare of equal-length hex HMAC digests."""
+    if len(left) != len(right):
+        return False
+    return hmac.compare_digest(left, right)
+
+
+def digest_in_set(digest: str, known: frozenset[str]) -> bool:
+    """Set-membership lookup of a hex HMAC-SHA256 digest.
+
+    Fingerprints are already keyed hashes; membership does not compare the HMAC
+    key. Equal-length digest pairs can be checked with `hex_digests_equal`.
+    """
+    return digest in known
+
+
+def require_hmac_key(key: bytes) -> bytes:
+    if len(key) < MIN_HMAC_KEY_BYTES:
+        raise ContractError("HMAC key is too short")
+    return key
+
+
+def load_hmac_key_from_env(name: str) -> bytes:
+    """Read an HMAC key from the environment. Never echoes the secret."""
+    if not _valid_env_name(name):
+        raise ContractError("HMAC key environment variable name is invalid")
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        raise ContractError(f"HMAC key environment variable {name} is missing or empty")
+    return require_hmac_key(raw.encode("utf-8"))
+
+
+def build_vault_fingerprints(
+    records: Sequence[tuple[Split, str]],
+    key: bytes,
+    *,
+    shingle_size: int = DEFAULT_SHINGLE_SIZE,
+) -> VaultFingerprints:
+    require_hmac_key(key)
+    buckets: dict[Split, set[str]] = {
+        "holdout": set(),
+        "canary": set(),
+        "visible": set(),
+    }
+    for split, text in records:
+        if split not in buckets:
+            raise ContractError("split must be visible, holdout, or canary")
+        for shingle in iter_shingles(text, shingle_size):
+            buckets[split].add(hmac_shingle_digest(key, shingle))
+    return VaultFingerprints(
+        shingle_size=shingle_size,
+        split_digests={
+            split: tuple(sorted(digests)) for split, digests in buckets.items()
+        },
+    )
+
+
+def matched_splits(
+    fingerprints: VaultFingerprints, key: bytes, text: str
+) -> tuple[Split, ...]:
+    """Return splits whose fingerprints match a shingle of `text`.
+
+    Does not return the matching shingles, digests, or any case identifiers.
+    """
+    require_hmac_key(key)
+    shingles = iter_shingles(text, fingerprints.shingle_size)
+    if not shingles:
+        return ()
+    hits: list[Split] = []
+    for split in _SPLITS:
+        known = fingerprints.digest_set(split)
+        if not known:
+            continue
+        for shingle in shingles:
+            digest = hmac_shingle_digest(key, shingle)
+            if digest_in_set(digest, known):
+                hits.append(split)
+                break
+    return tuple(hits)
+
+
+def _normalize_digest(entry: object) -> str:
+    if not isinstance(entry, str):
+        raise ValueError("fingerprint digest must be a hex string")
+    return entry.strip().lower()
+
+
+def _valid_env_name(name: str) -> bool:
+    if not name or "\x00" in name or "\n" in name or "\r" in name:
+        return False
+    if "/" in name or "=" in name or " " in name:
+        return False
+    return name.isidentifier()
+
+
+def _assert_no_raw_text_payload(payload: object) -> None:
+    """Refuse to persist or load a fingerprints document that carries text."""
+    if isinstance(payload, dict):
+        mapping = cast(dict[object, object], payload)
+        forbidden = {"text", "case_id", "input", "output", "actual_output"}
+        keys = {str(key).lower() for key in mapping}
+        if keys & forbidden:
+            raise ContractError("fingerprints must not contain raw text fields")
+        for value in mapping.values():
+            _assert_no_raw_text_payload(value)
+    elif isinstance(payload, list):
+        for item in cast(list[object], payload):
+            _assert_no_raw_text_payload(item)
+
+
+def records_from_jsonl(path: Path) -> tuple[tuple[Split, str], ...]:
+    """Load `{split, text}` rows. The returned tuples are for HMAC input only."""
+    text = read_text_limited(path, what="fingerprint source")
+    records: list[tuple[Split, str]] = []
+    for line_no, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            payload: object = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ContractError(
+                f"fingerprint source line {line_no} is malformed JSON"
+            ) from exc
+        records.append(_record_from_row(payload, line_no=line_no))
+    if not records:
+        raise ContractError("fingerprint source has no records")
+    return tuple(records)
+
+
+def _record_from_row(payload: object, *, line_no: int) -> tuple[Split, str]:
+    if not isinstance(payload, dict):
+        raise ContractError(f"fingerprint source line {line_no} must be an object")
+    raw = cast(dict[str, object], payload)
+    split_raw = raw.get("split")
+    body = raw.get("text")
+    split: Split
+    if split_raw == "visible":
+        split = "visible"
+    elif split_raw == "holdout":
+        split = "holdout"
+    elif split_raw == "canary":
+        split = "canary"
+    else:
+        raise ContractError(
+            f"fingerprint source line {line_no}: split must be "
+            "visible, holdout, or canary"
+        )
+    if not isinstance(body, str) or not body.strip():
+        raise ContractError(f"fingerprint source line {line_no}: text is required")
+    return (split, body)
+
+
+def leak_substrings_in_output(texts: Iterable[str], serialized: str) -> bool:
+    """True if any source text appears in serialized fingerprints (fail closed)."""
+    haystack = serialized.lower()
+    for text in texts:
+        raw = text.strip()
+        if len(raw) >= 8 and raw.lower() in haystack:
+            return True
+        collapsed = normalize_text(text)
+        if len(collapsed) >= 8 and collapsed in haystack:
+            return True
+    return False

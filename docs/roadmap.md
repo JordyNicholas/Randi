@@ -12,7 +12,7 @@ Token-free. Pure Python + Pydantic. No Action, no vault runner, no optimizer.
 |---|---|
 | **M0** (this PR) | `uv` scaffold, hexagonal layout, CLI `--help`/`--version`, SHA-pinned CI, MADR ADRs, Diátaxis docs |
 | **M1** | Domain contracts + JSONL schema + stats (paired percentile bootstrap, exact McNemar, pass^k, abstention, confident error) + decision engine + `randi compare` (JSONL, Markdown/JSON reporters). Tests use synthetic fixtures; SciPy cross-checks in the dev extra. `randi compare` is for local/`visible` runs only |
-| **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK |
+| **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK. HMAC shingle **FPR on standard phrases remains unverified**. |
 
 v0.1 ports only: `EvalResultSource`, `ChangeInspector`, `Reporter`.
 
@@ -51,7 +51,7 @@ LangGraph is not part of the core. If a demo uses it, it is optional orchestrati
 Copied here so the roadmap cannot “forget” them:
 
 1. GitHub Actions secret size limit and `neutral` check conclusion — **v0.2**.
-2. HMAC shingle false-positive rate on standard phrases — **M2**.
+2. HMAC shingle false-positive rate on standard phrases — **not empirically calibrated** (M2 ships the mechanism; FPR is still unverified).
 3. PyPI package name claim for `randi` — **before v0.1 release**.
 
 ## Explicitly later / out of scope

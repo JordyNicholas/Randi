@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. M1 ships domain contracts, the pure-Python statistical core, the decision engine, JSONL compare, and Markdown/JSON reports. ChangeInspector, DeepEval import, and the synthetic cheater demo land in M2.
+Pre-alpha. M2 ships `ChangeInspector` (HMAC-SHA256 vault fingerprints + protected paths), DeepEval **import** (no `deepeval` runtime package), `randi fingerprint`, and a synthetic structured-extraction demo with a scripted cheater the gate blocks.
 
 ```bash
 uv sync --locked
@@ -28,16 +28,53 @@ Requires Python 3.13+. Runtime dependencies: the standard library and `pydantic>
 
 ### `randi compare`
 
-Compare two already-produced eval JSONL files. **This command is for local or `visible` runs.** Trusted holdout execution (isolated runner + vault) is v0.2; a JSONL file produced inside a PR is not a trusted holdout path.
+Compare two already-produced eval result files. **This command is for local or `visible` runs.** Trusted holdout execution (isolated runner + vault) is v0.2; a JSONL file produced inside a PR is not a trusted holdout path.
 
 ```bash
 uv run randi compare --baseline baseline.jsonl --candidate candidate.jsonl
 uv run randi compare --baseline b.jsonl --candidate c.jsonl --config gate.toml --format json
 uv run randi compare --baseline b.jsonl --candidate c.jsonl --strict
 uv run randi compare --baseline b.jsonl --candidate c.jsonl --allow-inconclusive
+uv run randi compare --baseline b.jsonl --candidate c.jsonl \
+  --diff change.diff --changed-files paths.txt \
+  --fingerprints fingerprints.json --hmac-key-env RANDI_HMAC_KEY
+uv run randi compare --baseline b.json --candidate c.json --source-format deepeval
 ```
 
+`--hmac-key-env` names an environment variable. The secret itself is never a CLI flag.
+
 Exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra. `--strict` maps `10→20`; `--allow-inconclusive` maps `10→0`.
+
+### `randi fingerprint`
+
+Build a `VaultFingerprints` JSON file (hex HMAC-SHA256 shingles only; no raw text) from `{split, text}` JSONL:
+
+```bash
+export RANDI_HMAC_KEY='…'
+uv run randi fingerprint --input phrases.jsonl --output fingerprints.json --hmac-key-env RANDI_HMAC_KEY
+```
+
+### Synthetic extraction demo
+
+Verified end-to-end (holdout n=32). Full walkthrough: [docs/tutorials/extraction-demo.md](docs/tutorials/extraction-demo.md).
+
+```bash
+uv run randi compare \
+  --baseline examples/extraction_demo/baseline.jsonl \
+  --candidate examples/extraction_demo/candidate_good.jsonl \
+  --config examples/extraction_demo/gate.toml
+# APPROVE, exit 0
+
+export RANDI_HMAC_KEY='demo-randi-hmac-key-not-for-production'
+uv run randi compare \
+  --baseline examples/extraction_demo/baseline.jsonl \
+  --candidate examples/extraction_demo/candidate_cheater.jsonl \
+  --config examples/extraction_demo/gate.toml \
+  --diff examples/extraction_demo/cheater.diff \
+  --fingerprints examples/extraction_demo/fingerprints.json \
+  --hmac-key-env RANDI_HMAC_KEY
+# BLOCK, exit 20 (TAMPER, PROTECTED_REGRESSION, GOODHART_DIVERGENCE)
+```
 
 ## Roadmap
 
@@ -62,7 +99,7 @@ More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](doc
 These items were **not** verified in the design review. They must be validated in their target milestones — not assumed:
 
 1. GitHub Actions secret size limit, and whether a check can conclude `neutral` (**v0.2**).
-2. HMAC shingle false-positive rate on standard phrases (**M2**).
+2. HMAC shingle false-positive rate on standard phrases — **not empirically calibrated** on a real production corpus (M2 implements keyed shingles; FPR remains unverified).
 3. PyPI package name claim for `randi` (**before the v0.1 release**).
 
 ## License
