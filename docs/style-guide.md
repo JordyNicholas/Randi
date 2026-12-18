@@ -73,8 +73,8 @@ uv run python scripts/check_runtime_licenses.py
 
 ## Hexagonal boundaries
 
-* `domain/` does not import `adapters`, `cli`, Git, DeepEval, SQLite, or HTTP types.
-* Ports are `typing.Protocol`. Do not add v0.2 port stubs in v0.1 ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)).
+* `domain/` does not import `adapters`, `cli`, `application`, `subprocess`, `sqlite3`, Git, DeepEval, or HTTP types.
+* Ports are `typing.Protocol`. M3 implements `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. Do not stub `GitHubReporter` until M4 ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md)).
 * Map vendor DTOs at the adapter boundary ([ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md)).
 
 ## Citations

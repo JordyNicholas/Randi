@@ -5,10 +5,16 @@ from __future__ import annotations
 import html
 from typing import cast
 
+from randi.domain.infra import TRUSTED_RUN_SOURCE
 from randi.domain.models import GateReport, Policy, SplitSummary, TamperFinding
 
 _LOCAL_NOTICE = (
-    "`randi compare` is for local or visible runs. Trusted holdout execution is v0.2."
+    "`randi compare` is for local or visible runs. Use `randi run` for "
+    "trusted holdout execution."
+)
+_TRUSTED_NOTICE = (
+    "Produced by trusted `randi run` (isolated subprocess, holdout vault, "
+    "digest-keyed cache)."
 )
 
 
@@ -40,7 +46,7 @@ class MarkdownReporter:
             "",
             f"**Decision:** {report.decision}",
             "",
-            _LOCAL_NOTICE,
+            (_TRUSTED_NOTICE if report.source == TRUSTED_RUN_SOURCE else _LOCAL_NOTICE),
             "",
             "## Policy applied",
             *_policy_lines(report.policy_applied, seed=report.seed),

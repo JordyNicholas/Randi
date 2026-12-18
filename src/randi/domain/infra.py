@@ -1,0 +1,11 @@
+"""Content-free infrastructure error codes (never include stdout or holdout)."""
+
+from __future__ import annotations
+
+INFRA_TIMEOUT = "timeout"
+INFRA_NONZERO_EXIT = "nonzero_exit"
+INFRA_OUTPUT_TRUNCATED = "output_truncated"
+INFRA_MALFORMED_OUTPUT = "malformed_output"
+
+CACHE_SCHEMA_VERSION = 1
+TRUSTED_RUN_SOURCE = "trusted-run"

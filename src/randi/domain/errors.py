@@ -9,3 +9,7 @@ class DomainError(Exception):
 
 class ContractError(DomainError):
     """Invalid data contract (pairing, paths, schema, or config)."""
+
+
+class QueryBudgetExceeded(ContractError):
+    """Holdout query budget exhausted. Message must not include case text or ids."""

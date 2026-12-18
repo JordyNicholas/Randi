@@ -22,11 +22,11 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | FR-12 | Vault copy checks use `VaultFingerprints` (keyed HMAC-SHA256 shingles), not plaintext holdout | M2 | 0006 |
 | FR-13 | DeepEval **import** adapter maps `test_run` JSON; rejects positional `test_case_<n>` names | M2 | 0002, 0003 |
 | FR-14 | Synthetic structured-extraction demo with grounding/abstention and a scripted cheater blocked by the gate | M2 | 0001 |
-| FR-15 | Isolated `AppRunner` runs baseline and candidate, k trials, trusted context | v0.2 | 0002 |
-| FR-16 | `SqliteCache` keyed by immutable digests | v0.2 | 0006 |
-| FR-17 | `HoldoutVault` with query counter | v0.2 | 0002 |
-| FR-18 | DeepEvalAdapter **run** mode in the trusted job | v0.2 | 0002 |
-| FR-19 | Thin GitHub Action wraps the CLI, comments aggregates, applies fork policy | v0.2 | 0001, 0005, 0006 |
+| FR-15 | Isolated `AppRunner` runs baseline and candidate, k trials, trusted context | M3 | 0002, 0007 |
+| FR-16 | `SqliteCache` keyed by immutable digests | M3 | 0006, 0007 |
+| FR-17 | `HoldoutVault` with query counter | M3 | 0002, 0007 |
+| FR-18 | DeepEvalAdapter **run** mode in the trusted job | v0.2 / M4 | 0002 |
+| FR-19 | Thin GitHub Action wraps the CLI, comments aggregates, applies fork policy | v0.2 / M4 | 0001, 0005, 0006 |
 | FR-20 | Optimizer loop (DSPy/GEPA) as a demo/consumer, not as the gate | v0.3 | 0001 |
 | FR-21 | MCP server exposes aggregates only, with Thresholdout/Ladder query budget | v0.3 | 0001 |
 
@@ -36,7 +36,7 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 |---|---|---|---|
 | NFR-01 | Python `>=3.13`; packaged with `uv`; lockfile committed | M0 | 0001 |
 | NFR-02 | Runtime dependencies: stdlib + `pydantic>=2.0` only (no NumPy/SciPy at runtime) | M0 | 0004 |
-| NFR-03 | Dev extra may include `pytest`, `ruff`, `pyright`, `pip-licenses`, `scipy` | M0 | 0004 |
+| NFR-03 | Dev extra may include `pytest`, `pytest-bdd`, `ruff`, `pyright`, `pip-licenses`, `scipy` | M0 / M3 | 0004 |
 | NFR-04 | `pyright` `typeCheckingMode = "strict"`; `ruff` lint + format | M0 | — |
 | NFR-05 | Apache-2.0; CI fails on GPL/AGPL/LGPL **runtime** dependencies | M0 | 0001 |
 | NFR-06 | English for code, docs, ADRs, and CLI strings | M0 | 0001 |
@@ -55,9 +55,9 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | ID | Control | Milestone | ADR |
 |---|---|---|---|
 | SEC-01 | Fork PR holdout runs only via maintainer trigger on an immutable commit SHA; never `pull_request_target` + untrusted checkout | v0.2 | 0006 |
-| SEC-02 | Candidate subprocess is isolated: no vault, no LLM secrets, no gate credentials | v0.2 | 0006 |
-| SEC-03 | All subprocess invocations use `shell=False` | M2 / v0.2 | 0006 |
-| SEC-04 | Result cache is trust-isolated and keyed by immutable digests | v0.2 | 0006 |
+| SEC-02 | Candidate subprocess is isolated: no vault, no LLM secrets, no gate credentials | M3 | 0006, 0007 |
+| SEC-03 | All subprocess invocations use `shell=False` | M2 / M3 | 0006, 0007 |
+| SEC-04 | Result cache is trust-isolated and keyed by immutable digests | M3 | 0006, 0007 |
 | SEC-05 | Third-party GitHub Actions pinned by full commit SHA (version tag in a comment only) | M0 | 0006 |
 | SEC-06 | `MarkdownReporter` escapes untrusted text | M1 | 0006 |
 | SEC-07 | `gate.toml` paths are checked for traversal / escape from allowed roots | M1 | 0006 |

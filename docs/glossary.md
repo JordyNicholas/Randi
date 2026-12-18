@@ -49,7 +49,7 @@ Per-vault keyed HMAC-SHA256 of normalized shingles. The inspector matches candid
 
 ## Thresholdout / Ladder
 
-Mechanisms for reuse of a holdout under adaptive queries ([arXiv 1506.02629](https://arxiv.org/abs/1506.02629), [arXiv 1411.2664](https://arxiv.org/abs/1411.2664), [arXiv 1502.04585](https://arxiv.org/abs/1502.04585)). They constrain the **v0.3** MCP budget; they are not implemented in v0.1.
+Mechanisms for reuse of a holdout under adaptive queries ([arXiv 1506.02629](https://arxiv.org/abs/1506.02629), [arXiv 1411.2664](https://arxiv.org/abs/1411.2664), [arXiv 1502.04585](https://arxiv.org/abs/1502.04585)). They constrain the **v0.3** MCP budget. M3 ships a fail-closed monotonic query counter on `HoldoutVault`, not Thresholdout/Ladder itself.
 
 ## Dupin
 

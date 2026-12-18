@@ -7,6 +7,7 @@ from importlib.resources import files
 
 import randi
 import randi.adapters
+import randi.application
 import randi.cli
 import randi.domain
 import randi.ports
@@ -22,6 +23,7 @@ def test_hexagonal_packages_import() -> None:
     assert randi.domain.__doc__
     assert randi.ports.__doc__
     assert randi.adapters.__doc__
+    assert randi.application.__doc__
     assert randi.cli.__doc__
 
 

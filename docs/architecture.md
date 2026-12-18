@@ -1,6 +1,6 @@
 # Architecture
 
-Randi is a hexagonal (ports-and-adapters) promotion gate. The domain is a pure function from paired eval results + tamper findings + policy to a verdict. I/O lives in adapters. Driving adapters (CLI now; GitHub Action in v0.2; MCP in v0.3+) call the same domain.
+Randi is a hexagonal (ports-and-adapters) promotion gate. The domain is a pure function from paired eval results + tamper findings + policy to a verdict. I/O lives in adapters. Driving adapters (CLI now, including trusted `randi run`; GitHub Action in M4; MCP in v0.3+) call the same domain.
 
 This document is **explanation** (Diátaxis). Binding decisions are in [docs/decisions/](decisions/). Requirements IDs are in [requirements.md](requirements.md).
 
@@ -8,19 +8,19 @@ This document is **explanation** (Diátaxis). Binding decisions are in [docs/dec
 
 ```
 src/randi/
-  domain/      # models, pairing, stats, policy — no I/O
-  ports/       # typing.Protocol
-  adapters/    # files, git, DeepEval, sqlite, reporters
-  cli/         # argparse driving adapter
+  domain/         # models, pairing, stats, policy — no subprocess/sqlite/adapters
+  ports/          # typing.Protocol
+  adapters/       # files, git, DeepEval import, sqlite, subprocess, reporters
+  application/    # trusted orchestrator (depends on ports, not adapters)
+  cli/            # argparse driving adapter
   py.typed
 ```
 
 Gradual ports ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)):
 
 * **v0.1 (M1/M2):** `EvalResultSource`, `ChangeInspector`, `Reporter`
-* **v0.2 (documented only until then):** `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`, `GitHubReporter`
-
-M0 does not add dead Protocol stubs for v0.2.
+* **M3:** `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache` ([ADR 0007](decisions/0007-trusted-execution-boundary.md))
+* **M4 (not stubbed):** `GitHubReporter`
 
 ## Data flow (target)
 
@@ -44,9 +44,9 @@ flowchart LR
   VD --> REP[Reporter aggregates only]
 ```
 
-v0.1 skips `AppRunner` / vault / cache: `randi compare` reads two eval-result sources that already exist (JSONL or DeepEval **import** JSON). Optional `--diff` / `--changed-files` plus `VaultFingerprints` run `ChangeInspector` without giving it plaintext holdout. It is for **local or `visible` runs**. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)). DeepEval import schema: [reference/deepeval-import.md](reference/deepeval-import.md). Fingerprints: [reference/vault-fingerprints.md](reference/vault-fingerprints.md).
+`randi compare` still reads two eval-result sources that already exist (JSONL or DeepEval **import** JSON) and is for **local or `visible` runs**. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)). `randi run` is the trusted path: `HoldoutVault` → isolated `AppRunner` (k trials) → `Scorer` → `ResultCache` → paired stats → `Policy`. Optional `--diff` / `--changed-files` plus `VaultFingerprints` run `ChangeInspector` without giving it plaintext holdout. DeepEval import schema: [reference/deepeval-import.md](reference/deepeval-import.md). Fingerprints: [reference/vault-fingerprints.md](reference/vault-fingerprints.md). DeepEval **run** mode is M4.
 
-## Domain snapshot (M1 + M2)
+## Domain snapshot (M1–M3)
 
 See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [ADR 0004](decisions/0004-pure-python-statistical-core.md).
 
@@ -56,6 +56,7 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * Pairing is on `case_id` with equal `k >= 1` trials.
 * Percentile paired bootstrap (`n_resamples=9999`, `seed=42`); exact McNemar via `math.comb`; pass^k; `abstention_rate` and `confident_error_rate`.
 * `ChangeInspector` (`DiffInspector`) matches protected globs and HMAC-SHA256 shingles. Fingerprint FPR on standard phrases is **unverified**.
+* Trusted execution (M3): scrubbed `SubprocessAppRunner`, digest-keyed `SqliteCache`, `JsonlHoldoutVault` query counter, `json-exact` scorer. `SealedCase` stays inside the trusted orchestrator and is never rendered.
 
 ## Verdicts
 
@@ -67,10 +68,10 @@ CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/i
 
 ## Security boundaries
 
-[ADR 0006](decisions/0006-change-inspector-and-security-controls.md): origin-aware inspection, HMAC-SHA256 vault fingerprints (no plaintext holdout to the inspector), pinned Action SHAs, `shell=False`, isolated candidate subprocess and fork policy in v0.2, Markdown escaping, `gate.toml` path checks. Milestone security audits live **outside** this repo.
+[ADR 0006](decisions/0006-change-inspector-and-security-controls.md) and [ADR 0007](decisions/0007-trusted-execution-boundary.md): origin-aware inspection, HMAC-SHA256 vault fingerprints (no plaintext holdout to the inspector), pinned Action SHAs, `shell=False`, scrubbed candidate subprocess, digest-keyed SQLite cache, fail-closed vault query counter, Markdown escaping, `gate.toml` path checks. Fork policy and the Action remain M4. Milestone security audits live **outside** this repo.
 
 ## What is not in the core
 
 * DSPy / GEPA / LangGraph (demo or v0.3 optimizer loop only).
-* DeepEval as a runtime dependency of the core (`DeepEvalImportAdapter` reads JSON only; `run` mode is v0.2).
+* DeepEval as a runtime dependency of the core (`DeepEvalImportAdapter` reads JSON only; `run` mode is M4).
 * NumPy / SciPy at runtime (dev/test cross-checks only).
