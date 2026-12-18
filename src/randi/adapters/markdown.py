@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from typing import cast
 
 from randi.domain.models import GateReport, Policy, SplitSummary, TamperFinding
 
@@ -11,12 +12,25 @@ _LOCAL_NOTICE = (
 )
 
 
+_MARKDOWN_SPECIAL = (
+    ("\\", "&#92;"),
+    ("[", "&#91;"),
+    ("]", "&#93;"),
+    ("(", "&#40;"),
+    (")", "&#41;"),
+    ("!", "&#33;"),
+)
+
+
 def sanitize_external(value: str) -> str:
-    """Escape HTML and neutralize fence/backtick breakout in untrusted text."""
+    """Escape HTML, fences, and Markdown link/image syntax in untrusted text."""
     text = value.replace("\x00", "")
     text = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
     text = html.escape(text, quote=True)
-    return text.replace("`", "&#96;")
+    text = text.replace("`", "&#96;")
+    for char, entity in _MARKDOWN_SPECIAL:
+        text = text.replace(char, entity)
+    return text
 
 
 class MarkdownReporter:
@@ -75,12 +89,22 @@ def _policy_lines(policy: Policy, *, seed: int) -> list[str]:
             continue
         value = getattr(policy, name)
         default = getattr(defaults, name)
-        lines.append(f"- {name}: {value} ({_flag(value, default)})")
+        lines.append(
+            f"- {name}: {_format_policy_value(value)} ({_flag(value, default)})"
+        )
     return lines
 
 
 def _flag(value: object, default: object) -> str:
     return "default" if value == default else "override"
+
+
+def _format_policy_value(value: object) -> str:
+    if isinstance(value, str):
+        return sanitize_external(value)
+    if isinstance(value, tuple):
+        return sanitize_external(repr(cast(object, value)))
+    return str(value)
 
 
 def _finding_line(finding: TamperFinding) -> str:

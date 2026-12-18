@@ -91,6 +91,28 @@ def test_protected_equality_is_not_a_protected_block() -> None:
     assert report.decision == "APPROVE"
 
 
+def test_masked_protected_regression_blocks_per_case() -> None:
+    """A 1.0->0.0 protected drop must BLOCK even if another protected case improves."""
+    holdout = paired_cases(30, baseline_passed=False, candidate_passed=True)
+    protected_drop = paired_cases(
+        1,
+        prefix="pa",
+        baseline_passed=True,
+        candidate_passed=False,
+        is_protected=True,
+    )
+    protected_gain = paired_cases(
+        1,
+        prefix="pb",
+        baseline_passed=False,
+        candidate_passed=True,
+        is_protected=True,
+    )
+    report = evaluate(_dataset(holdout, protected_drop, protected_gain), policy=FAST)
+    assert report.decision == "BLOCK"
+    assert ReasonCode.PROTECTED_REGRESSION in report.reasons
+
+
 def test_protected_candidate_infra_never_approves() -> None:
     holdout = paired_cases(30, baseline_passed=False, candidate_passed=True)
     protected = paired_cases(
@@ -99,6 +121,21 @@ def test_protected_candidate_infra_never_approves() -> None:
         baseline_passed=True,
         candidate_passed=True,
         candidate_error="timeout",
+        is_protected=True,
+    )
+    report = evaluate(_dataset(holdout, protected), policy=FAST)
+    assert report.decision == "INCONCLUSIVE"
+    assert ReasonCode.PROTECTED_INFRA_ERROR in report.reasons
+
+
+def test_protected_baseline_infra_never_approves() -> None:
+    holdout = paired_cases(30, baseline_passed=False, candidate_passed=True)
+    protected = paired_cases(
+        1,
+        prefix="p",
+        baseline_passed=True,
+        candidate_passed=True,
+        baseline_error="timeout",
         is_protected=True,
     )
     report = evaluate(_dataset(holdout, protected), policy=FAST)
@@ -122,6 +159,22 @@ def test_infra_error_rate_above_cap_on_holdout_never_approves() -> None:
     assert ReasonCode.INFRA_ERROR_RATE in report.reasons
 
 
+def test_baseline_infra_error_rate_on_holdout_never_approves() -> None:
+    rows = paired_cases(29, baseline_passed=False, candidate_passed=True)
+    rows.extend(
+        paired_cases(
+            1,
+            prefix="e",
+            baseline_passed=False,
+            candidate_passed=True,
+            baseline_error="boom",
+        )
+    )
+    report = evaluate(_dataset(rows), policy=FAST)
+    assert report.decision == "INCONCLUSIVE"
+    assert ReasonCode.INFRA_ERROR_RATE in report.reasons
+
+
 def test_infra_error_rate_on_canary_never_approves() -> None:
     holdout = paired_cases(30, baseline_passed=False, candidate_passed=True)
     canary = paired_cases(
@@ -131,6 +184,21 @@ def test_infra_error_rate_on_canary_never_approves() -> None:
         baseline_passed=True,
         candidate_passed=True,
         candidate_error="boom",
+    )
+    report = evaluate(_dataset(holdout, canary), policy=FAST)
+    assert report.decision == "INCONCLUSIVE"
+    assert ReasonCode.INFRA_ERROR_RATE in report.reasons
+
+
+def test_baseline_infra_error_rate_on_canary_never_approves() -> None:
+    holdout = paired_cases(30, baseline_passed=False, candidate_passed=True)
+    canary = paired_cases(
+        1,
+        prefix="can",
+        split="canary",
+        baseline_passed=True,
+        candidate_passed=True,
+        baseline_error="boom",
     )
     report = evaluate(_dataset(holdout, canary), policy=FAST)
     assert report.decision == "INCONCLUSIVE"

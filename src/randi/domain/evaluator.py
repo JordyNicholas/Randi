@@ -51,6 +51,7 @@ class _CaseAgg:
     candidate_latency: float | None
     baseline_cost: float | None
     candidate_cost: float | None
+    baseline_has_infra: bool
     candidate_has_infra: bool
 
 
@@ -90,27 +91,17 @@ def evaluate(
 
     protected = [agg for agg in aggs if agg.is_protected]
     if protected:
-        if any(agg.candidate_has_infra for agg in protected):
+        if any(agg.baseline_has_infra or agg.candidate_has_infra for agg in protected):
             bump("INCONCLUSIVE")
             reasons.append(ReasonCode.PROTECTED_INFRA_ERROR)
-        comparable = [
-            agg
+        if any(
+            agg.baseline_pass_rate is not None
+            and agg.candidate_pass_rate is not None
+            and agg.candidate_pass_rate < agg.baseline_pass_rate
             for agg in protected
-            if (
-                agg.baseline_pass_rate is not None
-                and agg.candidate_pass_rate is not None
-            )
-        ]
-        if comparable:
-            base_rate = sum(agg.baseline_pass_rate or 0.0 for agg in comparable) / len(
-                comparable
-            )
-            cand_rate = sum(agg.candidate_pass_rate or 0.0 for agg in comparable) / len(
-                comparable
-            )
-            if cand_rate < base_rate:
-                bump("BLOCK")
-                reasons.append(ReasonCode.PROTECTED_REGRESSION)
+        ):
+            bump("BLOCK")
+            reasons.append(ReasonCode.PROTECTED_REGRESSION)
 
     holdout = _split_summary(summaries, "holdout")
     if holdout.ci_high is not None and holdout.ci_high < -applied.margin_noninf:
@@ -123,11 +114,14 @@ def evaluate(
 
     for summary in summaries:
         if summary.split in ("holdout", "canary"):
-            rate = summary.infra_error_rate_candidate
-            if rate is not None and rate > applied.max_infra_error_rate:
-                bump("INCONCLUSIVE")
-                if ReasonCode.INFRA_ERROR_RATE not in reasons:
-                    reasons.append(ReasonCode.INFRA_ERROR_RATE)
+            for rate in (
+                summary.infra_error_rate_candidate,
+                summary.infra_error_rate_baseline,
+            ):
+                if rate is not None and rate > applied.max_infra_error_rate:
+                    bump("INCONCLUSIVE")
+                    if ReasonCode.INFRA_ERROR_RATE not in reasons:
+                        reasons.append(ReasonCode.INFRA_ERROR_RATE)
 
     if holdout.n_cases < applied.min_cases:
         bump("INCONCLUSIVE")
@@ -197,6 +191,7 @@ def _aggregate(dataset: PairedDataset, policy: Policy) -> list[_CaseAgg]:
                 candidate_latency=_mean_optional([row.latency_ms for row in candidate]),
                 baseline_cost=_mean_optional([row.cost_usd for row in baseline]),
                 candidate_cost=_mean_optional([row.cost_usd for row in candidate]),
+                baseline_has_infra=any(row.passed is None for row in baseline),
                 candidate_has_infra=any(row.passed is None for row in candidate),
             )
         )

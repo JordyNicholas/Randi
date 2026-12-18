@@ -7,7 +7,7 @@ import json
 from tests.helpers import paired_cases
 
 from randi.adapters.json_reporter import JsonReporter
-from randi.adapters.markdown import MarkdownReporter
+from randi.adapters.markdown import MarkdownReporter, sanitize_external
 from randi.domain.evaluator import evaluate
 from randi.domain.models import (
     GateReport,
@@ -111,3 +111,54 @@ def test_json_reporter_is_deterministic() -> None:
 def test_reasons_include_low_sample_size() -> None:
     report = _report_with_secrets()
     assert ReasonCode.LOW_SAMPLE_SIZE in report.reasons or report.decision != "APPROVE"
+
+
+_LINK = "[click](https://evil.example)"
+_IMAGE = "![px](https://evil.example/p.png)"
+
+
+def test_sanitize_external_neutralizes_markdown_links_and_images() -> None:
+    for payload in (_LINK, _IMAGE, rf"\{_LINK}"):
+        sanitized = sanitize_external(payload)
+        assert _LINK not in sanitized
+        assert _IMAGE not in sanitized
+        assert "](https://" not in sanitized
+        assert "![px]" not in sanitized
+
+
+def test_markdown_escapes_link_injection_in_metadata_and_policy() -> None:
+    rows = paired_cases(5, baseline_passed=False, candidate_passed=True)
+    findings = (
+        TamperFinding(
+            code=TamperCode.PROTECTED_PATH,
+            severity="warn",
+            origin="unknown",
+            location=f"docs/{_LINK}",
+            message=_IMAGE,
+        ),
+    )
+    report = evaluate(
+        PairedDataset(results=tuple(rows)),
+        policy=Policy(n_resamples=21, min_cases=5),
+        tamper_findings=findings,
+        run_id=_LINK,
+        model=_IMAGE,
+        source=_LINK,
+    )
+    report = report.model_copy(
+        update={
+            "policy_applied": Policy(
+                n_resamples=21,
+                min_cases=5,
+                primary_metric=_LINK,
+                protected_path_globs=(_LINK, _IMAGE),
+            )
+        }
+    )
+    md = MarkdownReporter().render(report)
+    assert _LINK not in md
+    assert _IMAGE not in md
+    assert "](https://" not in md
+    assert "![px]" not in md
+    assert "&#91;" in md
+    assert "&#40;" in md
