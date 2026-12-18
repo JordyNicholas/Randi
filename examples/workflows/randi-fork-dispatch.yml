@@ -1,0 +1,82 @@
+# Example: maintainer-approved fork evaluation.
+#
+# NEVER use pull_request_target with a checkout of the PR head. That event
+# runs with the base repository's secrets and token; combining it with
+# untrusted code is the compromise path GitHub documents at
+# https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
+#
+# Fork pull_request events must not receive holdout secrets. After reviewing
+# a fork, a maintainer triggers this workflow_dispatch and pins an immutable
+# 40- or 64-character commit SHA (Git SHA-1 or SHA-256; not `main`, `HEAD`,
+# a tag, or any other mutable ref).
+#
+# The untrusted tree is checked out into `untrusted/` so it cannot overwrite
+# this trusted workflow or the composite action at the repository root.
+#
+# SEC-01: this job uses `mode: run`, not `compare`. Vault, gate.toml, and
+# the baseline command come from THIS trusted checkout (or a secret path
+# the maintainer mounts). The fork may supply only the candidate argv,
+# which Randi executes inside SubprocessAppRunner. Never load holdout
+# JSONL, baseline JSONL, or Policy from untrusted/.
+
+name: Randi fork evaluation (maintainer dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Immutable 40- or 64-character commit SHA (not a branch name)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  gate:
+    name: randi-fork-dispatch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted workflow ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install randi from the trusted ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv pip install "$GITHUB_WORKSPACE"
+
+      - name: Enforce fork policy before untrusted checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          randi check-github-event --event-path "$GITHUB_EVENT_PATH" --event-name "$GITHUB_EVENT_NAME"
+
+      - name: Checkout immutable SHA into untrusted/
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit_sha }}
+          path: untrusted
+          persist-credentials: false
+
+      - name: Run trusted holdout against the untrusted candidate
+        uses: ./
+        with:
+          mode: run
+          vault: examples/extraction_demo/sealed_cases.jsonl
+          config: examples/extraction_demo/gate.toml
+          baseline: python examples/extraction_demo/app.py
+          candidate: python untrusted/examples/extraction_demo/app.py
+          github-pr-comment: "false"
+          github-check-run: "true"
+          strict: "false"

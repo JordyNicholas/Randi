@@ -2,7 +2,7 @@
 
 How-to for *when* work lands. Product cut: [ADR 0001](decisions/0001-positioning-license-and-scope.md). Ports: [ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md).
 
-Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action is M4 (rest of v0.2). Optimizer + MCP are v0.3+.
+Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). Optimizer + MCP are v0.3+.
 
 ## v0.1 (M0–M2) — deterministic core
 
@@ -14,7 +14,7 @@ Token-free. Pure Python + Pydantic. No Action, no vault runner, no optimizer.
 | **M1** | Domain contracts + JSONL schema + stats (paired percentile bootstrap, exact McNemar, pass^k, abstention, confident error) + decision engine + `randi compare` (JSONL, Markdown/JSON reporters). Tests use synthetic fixtures; SciPy cross-checks in the dev extra. `randi compare` is for local/`visible` runs only |
 | **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK. HMAC shingle **FPR on standard phrases remains unverified**. |
 
-v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache` (`GitHubReporter` remains M4).
+v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`.
 
 ### DeepEval import (verified against 4.3.6)
 
@@ -25,11 +25,11 @@ Design review of `confident-ai/deepeval` 4.3.6 (`pyproject.toml`, commit `125713
 * Unnamed cases become `test_case_{order}` — **positional, rejected** as `case_id`.
 * Import mode is for `visible` or local use, not a trusted holdout producer.
 
-`run` mode is v0.2.
+`run` mode is M4 (`DeepEvalRunAdapter`, optional `deepeval` package).
 
 ## v0.2 — trusted runner and Action
 
-### M3 — trusted execution core (this milestone)
+### M3 — trusted execution core
 
 * Isolated `AppRunner` (candidate subprocess: no vault/secrets, `shell=False`, timeout and output caps).
 * `SqliteCache` keyed by immutable SHA-256 digests (`case_digest`, `runner_digest`, `scorer_digest`, `trial_index`, `schema_version`).
@@ -37,14 +37,16 @@ Design review of `confident-ai/deepeval` 4.3.6 (`pyproject.toml`, commit `125713
 * Built-in `json-exact` scorer (token-free) and `randi run`.
 * Boundary documented in [ADR 0007](decisions/0007-trusted-execution-boundary.md).
 
-### M4 — not in this tree
+### M4 — Action, fork policy, GitHubReporter, DeepEval run (this milestone)
 
-* `DeepEvalAdapter` `run` mode in the trusted job.
-* Thin GitHub Action: install library, run CLI, comment aggregates, fail the job on BLOCK.
-* Fork policy: no holdout on untrusted fork events; maintainer trigger on an **immutable commit SHA**. No `pull_request_target` + PR checkout.
-* Action default: CLI exit `10` (INCONCLUSIVE) is a non-blocking warning.
+* `DeepEvalRunAdapter` implements `Scorer` in the trusted job. `deepeval` is not a runtime dependency; tests inject metric callables.
+* Thin composite GitHub Action: install the library, `randi check-github-event`, `randi compare` / `randi run`, sticky aggregates comment, `randi github-exit`.
+* Fork policy (SEC-01): no holdout on untrusted fork events; maintainer `workflow_dispatch` on an **immutable 40- or 64-character commit SHA** (Git SHA-1 or SHA-256). No `pull_request_target` + PR checkout.
+* Action default: CLI exit `10` (INCONCLUSIVE) is a non-blocking `::warning::` (NFR-13).
+* `GitHubReporter`: `GITHUB_STEP_SUMMARY`, idempotent sticky PR comment, optional Check Run.
+* Boundary documented in [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md).
 
-**Validate in M4 (unverified #1):** GitHub Actions secret size limit, and whether a check can conclude `neutral`.
+**Verified in M4 (was unverified #1):** GitHub Actions secrets are limited to 48 KB each ([Secrets reference](https://docs.github.com/en/actions/reference/security/secrets)). Check Runs may conclude `neutral` ([Create a check run](https://docs.github.com/en/rest/checks/runs)); a `neutral` conclusion is treated as success for dependent checks, which is a separate control from the Actions *job* exit code.
 
 ## v0.3+ — optimizer demo and MCP
 
@@ -57,7 +59,7 @@ LangGraph is not part of the core. If a demo uses it, it is optional orchestrati
 
 Copied here so the roadmap cannot “forget” them:
 
-1. GitHub Actions secret size limit and `neutral` check conclusion — **v0.2**.
+1. GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4** (see [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md)). Job exit codes remain a separate control.
 2. HMAC shingle false-positive rate on standard phrases — **not empirically calibrated** (M2 ships the mechanism; FPR is still unverified).
 3. PyPI package name claim for `randi` — **before v0.1 release**.
 

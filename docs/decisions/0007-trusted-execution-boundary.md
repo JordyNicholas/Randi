@@ -52,7 +52,7 @@ Chosen option: **"Scrubbed subprocess + digest-keyed SQLite cache + fail-closed 
 * Vault query counter is monotonic across processes; `--max-queries` exhaustion does not emit holdout text or `case_id`s.
 * Markdown/JSON reports from `randi run` contain neither raw holdout phrases nor candidate stderr.
 * Domain modules do not import `subprocess`, `sqlite3`, adapters, or the CLI.
-* `GitHubReporter` is still not stubbed (M4).
+* `GitHubReporter` is implemented in M4 ([ADR 0008](0008-github-action-fork-policy-and-deepeval-run.md)).
 
 ## Pros and Cons of the Options
 
@@ -76,7 +76,7 @@ ADR 0005 named query-budget exceeded as an INCONCLUSIVE reason for v0.2 Action/M
 
 ## More Information
 
-Ports added in M3: `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. `GitHubReporter` remains undocumented-in-code until the Action (M4). DeepEval **run** mode is also M4.
+Ports added in M3: `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. `GitHubReporter` and DeepEval **run** mode are M4 ([ADR 0008](0008-github-action-fork-policy-and-deepeval-run.md)).
 
 Default child env allowlist: `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, `TZ`. The CLI `--pass-env` and `--set-env` extend that set and are still subject to the secret-name refusal.
 

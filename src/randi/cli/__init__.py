@@ -18,6 +18,18 @@ from randi.cli.fingerprint import (
     configure_fingerprint_parser,
     run_fingerprint,
 )
+from randi.cli.github_event import (
+    CHECK_GITHUB_EVENT_DESCRIPTION,
+    CHECK_GITHUB_EVENT_HELP,
+    configure_github_event_parser,
+    run_check_github_event,
+)
+from randi.cli.github_exit import (
+    GITHUB_EXIT_DESCRIPTION,
+    GITHUB_EXIT_HELP,
+    configure_github_exit_parser,
+    run_github_exit,
+)
 from randi.cli.run import (
     RUN_DESCRIPTION,
     RUN_HELP,
@@ -61,6 +73,18 @@ def build_parser() -> argparse.ArgumentParser:
         description=RUN_DESCRIPTION,
     )
     configure_run_parser(run)
+    github_event = subparsers.add_parser(
+        "check-github-event",
+        help=CHECK_GITHUB_EVENT_HELP,
+        description=CHECK_GITHUB_EVENT_DESCRIPTION,
+    )
+    configure_github_event_parser(github_event)
+    github_exit = subparsers.add_parser(
+        "github-exit",
+        help=GITHUB_EXIT_HELP,
+        description=GITHUB_EXIT_DESCRIPTION,
+    )
+    configure_github_exit_parser(github_exit)
     return parser
 
 
@@ -73,5 +97,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_fingerprint(args)
     if args.command == "run":
         return run_run(args)
+    if args.command == "check-github-event":
+        return run_check_github_event(args)
+    if args.command == "github-exit":
+        return run_github_exit(args)
     parser.print_help()
     return 0

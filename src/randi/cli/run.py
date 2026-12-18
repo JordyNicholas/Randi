@@ -9,18 +9,20 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from randi.adapters.deepeval_ids import require_stable_case_id
+from randi.adapters.deepeval_run import DeepEvalRunAdapter
 from randi.adapters.holdout_vault import JsonlHoldoutVault
-from randi.adapters.json_reporter import JsonReporter
 from randi.adapters.json_scorer import JsonExactScorer
-from randi.adapters.markdown import MarkdownReporter
 from randi.adapters.sqlite_cache import NullCache, SqliteCache
 from randi.adapters.subprocess_runner import SubprocessAppRunner
 from randi.application.orchestrator import run_trusted
-from randi.cli.exits import exit_status, reject_inconclusive_flag_conflict
+from randi.cli.exits import reject_inconclusive_flag_conflict
+from randi.cli.github_event import enforce_fork_policy
+from randi.cli.github_report import add_github_report_arguments, emit_report
 from randi.cli.inspection import add_inspection_arguments, inspect_from_args
 from randi.domain.errors import ContractError
 from randi.domain.models import Policy
-from randi.ports import ResultCache
+from randi.ports import ResultCache, Scorer
 
 RUN_HELP = "Run baseline and candidate on a sealed holdout vault (trusted execution)"
 RUN_DESCRIPTION = (
@@ -28,7 +30,9 @@ RUN_DESCRIPTION = (
     "subprocess (shell=False, scrubbed environment), score structured JSON output, "
     "optionally cache CaseResult metadata by immutable digests, inspect the change, "
     "and emit a GateReport. Raw holdout text and raw candidate output are never "
-    "written to reports. Commands are argv lists (split with shlex), never a shell."
+    "written to reports. Commands are argv lists (split with shlex), never a shell. "
+    "`--scorer deepeval` uses DeepEvalRunAdapter (optional `deepeval` install; "
+    "not a core runtime dependency)."
 )
 
 
@@ -89,7 +93,7 @@ def configure_run_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", help="Optional gate.toml policy file")
     parser.add_argument(
         "--format",
-        choices=("markdown", "json"),
+        choices=("markdown", "json", "github"),
         default="markdown",
         help="Report format (default: markdown)",
     )
@@ -105,11 +109,18 @@ def configure_run_parser(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--scorer",
-        choices=("json-exact",),
+        choices=("json-exact", "deepeval"),
         default="json-exact",
-        help="Built-in scorer (default: json-exact)",
+        help=(
+            "Scorer used after isolated AppRunner execution (default: json-exact). "
+            "`deepeval` selects DeepEvalRunAdapter: install the optional `deepeval` "
+            "package separately (`pip install deepeval`); it is never a core "
+            "runtime dependency. Missing deepeval raises ContractError (exit 2). "
+            "Tests inject metric callables so they stay token-free."
+        ),
     )
     add_inspection_arguments(parser)
+    add_github_report_arguments(parser)
 
 
 def run_run(args: argparse.Namespace) -> int:
@@ -117,6 +128,7 @@ def run_run(args: argparse.Namespace) -> int:
     if conflict is not None:
         return conflict
     try:
+        enforce_fork_policy(args, required=False)
         policy = (
             Policy.load(Path(args.config), root=Path(args.config).resolve().parent)
             if args.config
@@ -143,10 +155,14 @@ def run_run(args: argparse.Namespace) -> int:
             SqliteCache(Path(args.cache)) if args.cache else NullCache()
         )
         findings = inspect_from_args(args, policy)
+        scorer = _build_scorer(args.scorer)
+        if args.scorer == "deepeval":
+            for case in vault.load_cases():
+                require_stable_case_id(case.case_id)
         report = run_trusted(
             vault=vault,
             runner=runner,
-            scorer=JsonExactScorer(),
+            scorer=scorer,
             cache=cache,
             baseline_argv=_split_command(args.baseline, what="baseline"),
             candidate_argv=_split_command(args.candidate, what="candidate"),
@@ -154,21 +170,16 @@ def run_run(args: argparse.Namespace) -> int:
             policy=policy,
             tamper_findings=findings,
         )
+        return emit_report(args, report)
     except (ContractError, ValidationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    rendered = (
-        JsonReporter().render(report)
-        if args.format == "json"
-        else MarkdownReporter().render(report)
-    )
-    sys.stdout.write(rendered)
-    if not rendered.endswith("\n"):
-        sys.stdout.write("\n")
-    return exit_status(
-        report.decision, strict=args.strict, allow_inconclusive=args.allow_inconclusive
-    )
+
+def _build_scorer(name: str) -> Scorer:
+    if name == "deepeval":
+        return DeepEvalRunAdapter()
+    return JsonExactScorer()
 
 
 def _split_command(command: str, *, what: str) -> list[str]:

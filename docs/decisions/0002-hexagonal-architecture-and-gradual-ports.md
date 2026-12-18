@@ -62,7 +62,7 @@ v0.1 ports (implemented in M1/M2):
 | `ChangeInspector` | Origin-aware diff + copy checks |
 | `Reporter` | Markdown and JSON (aggregates only) |
 
-v0.2 ports (M3 implements the first four; **do not stub** `GitHubReporter` until M4):
+v0.2 ports (M3 implements the first four; M4 implements `GitHubReporter`):
 
 | Port | Role |
 |---|---|

@@ -9,10 +9,10 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from randi.adapters.deepeval_import import DeepEvalImportAdapter
-from randi.adapters.json_reporter import JsonReporter
 from randi.adapters.jsonl import JsonlSource
-from randi.adapters.markdown import MarkdownReporter
-from randi.cli.exits import exit_status, reject_inconclusive_flag_conflict
+from randi.cli.exits import reject_inconclusive_flag_conflict
+from randi.cli.github_event import enforce_fork_policy
+from randi.cli.github_report import add_github_report_arguments, emit_report
 from randi.cli.inspection import add_inspection_arguments, inspect_from_args
 from randi.domain.errors import ContractError
 from randi.domain.evaluator import evaluate
@@ -39,7 +39,7 @@ def configure_compare_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", help="Optional gate.toml policy file")
     parser.add_argument(
         "--format",
-        choices=("markdown", "json"),
+        choices=("markdown", "json", "github"),
         default="markdown",
         help="Report format (default: markdown)",
     )
@@ -60,6 +60,7 @@ def configure_compare_parser(parser: argparse.ArgumentParser) -> None:
         default="jsonl",
         help="Eval result source format (default: jsonl)",
     )
+    add_github_report_arguments(parser)
 
 
 def run_compare(args: argparse.Namespace) -> int:
@@ -67,6 +68,7 @@ def run_compare(args: argparse.Namespace) -> int:
     if conflict is not None:
         return conflict
     try:
+        enforce_fork_policy(args, required=False)
         policy = (
             Policy.load(Path(args.config), root=Path(args.config).resolve().parent)
             if args.config
@@ -88,21 +90,10 @@ def run_compare(args: argparse.Namespace) -> int:
             tamper_findings=findings,
             source=args.source_format,
         )
+        return emit_report(args, report)
     except (ContractError, ValidationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    rendered = (
-        JsonReporter().render(report)
-        if args.format == "json"
-        else MarkdownReporter().render(report)
-    )
-    sys.stdout.write(rendered)
-    if not rendered.endswith("\n"):
-        sys.stdout.write("\n")
-    return exit_status(
-        report.decision, strict=args.strict, allow_inconclusive=args.allow_inconclusive
-    )
 
 
 def _load_results(

@@ -119,6 +119,64 @@ def test_run_strict_and_allow_inconclusive_conflict(tmp_path: Path) -> None:
     assert code == 2
 
 
+def test_run_scorer_deepeval_without_package_exits_two(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _prepare(tmp_path, n=2)
+    code = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--query-state",
+            paths["state"],
+            "--baseline",
+            paths["baseline"],
+            "--candidate",
+            paths["candidate"],
+            "--scorer",
+            "deepeval",
+            "--timeout",
+            "10",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "deepeval is not installed" in captured.err
+
+
+def test_run_github_summary_contract_error_exits_2_without_traceback(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = _prepare(tmp_path, n=5)
+    write_policy(Path(paths["config"]), min_cases=5)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    code = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--query-state",
+            paths["state"],
+            "--baseline",
+            paths["baseline"],
+            "--candidate",
+            paths["candidate"],
+            "--config",
+            paths["config"],
+            "--timeout",
+            "10",
+            "--github-summary",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "GITHUB_STEP_SUMMARY" in captured.err
+    assert "Traceback" not in captured.err
+
+
 def test_run_help_mentions_isolation(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["run", "--help"])
@@ -126,3 +184,7 @@ def test_run_help_mentions_isolation(capsys: pytest.CaptureFixture[str]) -> None
     out = capsys.readouterr().out.lower()
     assert "vault" in out
     assert "shell" in out
+    assert "--scorer" in out
+    assert "deepeval" in out
+    assert "optional" in out
+    assert "not a core runtime dependency" in out or "never a core" in out

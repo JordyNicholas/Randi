@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. M3 ships trusted `randi run` (isolated `AppRunner`, `HoldoutVault` query counter, digest-keyed `SqliteCache`, JSON exact scorer). M2 still ships `ChangeInspector`, DeepEval **import** (no `deepeval` runtime package), `randi fingerprint`, and a synthetic structured-extraction demo with a scripted cheater the gate blocks. The GitHub Action and DeepEval **run** mode are not in this tree yet.
+Pre-alpha. M4 ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run` (isolated `AppRunner`, `HoldoutVault` query counter, digest-keyed `SqliteCache`, JSON exact scorer). M2 still ships `ChangeInspector`, DeepEval **import** (no `deepeval` runtime package), `randi fingerprint`, and a synthetic structured-extraction demo with a scripted cheater the gate blocks.
 
 ```bash
 uv sync --locked
@@ -42,6 +42,8 @@ uv run randi run \
 
 Commands are shlex-split into argv lists; they are never executed by a shell. `--hmac-key-env` still names an environment variable. `--max-queries` fails closed (exit `2`) when the vault counter is exhausted.
 
+**`--scorer`:** `json-exact` (default) scores structured JSON stdout against `expected`. `--scorer deepeval` selects `DeepEvalRunAdapter` in the trusted job: it lazy-imports the optional `deepeval` package (`pip install deepeval`; never listed in `[project.dependencies]`). If `deepeval` is missing, the CLI fails closed with `ContractError` (exit `2`) before holdout execution continues. Unit tests inject metric callables so they stay deterministic and token-free. The Action `scorer` input maps to this flag.
+
 ### `randi compare`
 
 Compare two already-produced eval result files. **This command is for local or `visible` runs.** Trusted holdout execution uses `randi run`; a JSONL file produced inside a PR is not a trusted holdout path.
@@ -59,7 +61,17 @@ uv run randi compare --baseline b.json --candidate c.json --source-format deepev
 
 `--hmac-key-env` names an environment variable. The secret itself is never a CLI flag.
 
-Exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra. `--strict` maps `10→20`; `--allow-inconclusive` maps `10→0`.
+Exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra. `--strict` maps `10→20`; `--allow-inconclusive` maps `10→0`. `--format github` plus `--github-summary` / `--github-pr-comment` / `--github-check-run` publish aggregates only (no holdout text).
+
+### `randi check-github-event`
+
+Fail-closed fork policy (SEC-01). Exit `0` only when holdout execution is allowed. Untrusted fork `pull_request`, any `pull_request_target`, and `workflow_dispatch` without an immutable 40- or 64-character commit SHA (Git SHA-1 or SHA-256) exit `2`.
+
+```bash
+uv run randi check-github-event --event-path "$GITHUB_EVENT_PATH" --event-name "$GITHUB_EVENT_NAME"
+```
+
+The composite Action at `action.yml` installs Randi, runs this guard, invokes `compare` or `run`, and maps CLI exit `10` to a non-blocking `::warning::` by default (`randi github-exit`). Example workflows: [examples/workflows/](examples/workflows/).
 
 ### `randi fingerprint`
 
@@ -97,7 +109,7 @@ uv run randi compare \
 | Release | What ships |
 |---|---|
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
-| **v0.2** | **M3 (this tree):** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **Not yet:** `DeepEvalAdapter` `run` mode, thin GitHub Action + fork policy |
+| **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4 (this tree):** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
 | **v0.3+** | Real optimizer loop (DSPy/GEPA) + MCP server with Thresholdout/Ladder query budget |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
@@ -106,7 +118,7 @@ Details: [docs/roadmap.md](docs/roadmap.md).
 
 Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `application/`, `cli/`.
 
-v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. `GitHubReporter` is still not stubbed ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md)).
+v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter` ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md)).
 
 More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md)
 
@@ -114,7 +126,7 @@ More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](doc
 
 These items were **not** verified in the design review. They must be validated in their target milestones — not assumed:
 
-1. GitHub Actions secret size limit, and whether a check can conclude `neutral` (**v0.2**).
+1. GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4**. Actions *job* exit codes are a separate control ([ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md)).
 2. HMAC shingle false-positive rate on standard phrases — **not empirically calibrated** on a real production corpus (M2 implements keyed shingles; FPR remains unverified).
 3. PyPI package name claim for `randi` (**before the v0.1 release**).
 

@@ -6,6 +6,7 @@ INFRA_TIMEOUT = "timeout"
 INFRA_NONZERO_EXIT = "nonzero_exit"
 INFRA_OUTPUT_TRUNCATED = "output_truncated"
 INFRA_MALFORMED_OUTPUT = "malformed_output"
+INFRA_ERROR = "infra_error"
 
 CACHE_SCHEMA_VERSION = 1
 TRUSTED_RUN_SOURCE = "trusted-run"
