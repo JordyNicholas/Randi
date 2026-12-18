@@ -32,10 +32,19 @@ def test_src_randi_has_no_numpy_or_scipy_imports() -> None:
 def test_domain_does_not_import_adapters_or_cli() -> None:
     domain = ROOT / "domain"
     offenders: list[str] = []
+    forbidden_roots = {
+        "subprocess",
+        "sqlite3",
+        "randi.adapters",
+        "randi.cli",
+        "randi.application",
+    }
     for path in domain.rglob("*.py"):
         imported = _imported_modules(path)
-        if imported & {"randi.adapters", "randi.cli"} or any(
-            name.startswith("randi.adapters") or name.startswith("randi.cli")
+        if imported & forbidden_roots or any(
+            name.startswith("randi.adapters")
+            or name.startswith("randi.cli")
+            or name.startswith("randi.application")
             for name in imported
         ):
             offenders.append(path.name)
@@ -47,29 +56,41 @@ def test_domain_does_not_import_adapters_or_cli() -> None:
                 and (
                     node.module.startswith("randi.adapters")
                     or node.module.startswith("randi.cli")
+                    or node.module.startswith("randi.application")
+                    or node.module in {"subprocess", "sqlite3"}
                 )
             ):
                 offenders.append(path.name)
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name.startswith("randi.adapters") or alias.name.startswith(
-                        "randi.cli"
+                    root = alias.name.split(".")[0]
+                    if root in forbidden_roots or alias.name.startswith(
+                        ("randi.adapters", "randi.cli", "randi.application")
                     ):
                         offenders.append(path.name)
     assert offenders == []
 
 
-def test_ports_define_only_v01_protocols() -> None:
+def test_application_does_not_import_adapters() -> None:
+    application = ROOT / "application"
+    offenders: list[str] = []
+    for path in application.rglob("*.py"):
+        imported = _imported_modules(path)
+        if imported & {"randi.adapters", "subprocess", "sqlite3"} or any(
+            name.startswith("randi.adapters") for name in imported
+        ):
+            offenders.append(path.name)
+    assert offenders == []
+
+
+def test_ports_define_v02_without_github_reporter() -> None:
     import randi.ports as ports
 
     assert hasattr(ports, "EvalResultSource")
     assert hasattr(ports, "ChangeInspector")
     assert hasattr(ports, "Reporter")
-    for forbidden in (
-        "AppRunner",
-        "Scorer",
-        "HoldoutVault",
-        "ResultCache",
-        "GitHubReporter",
-    ):
-        assert not hasattr(ports, forbidden)
+    assert hasattr(ports, "AppRunner")
+    assert hasattr(ports, "Scorer")
+    assert hasattr(ports, "HoldoutVault")
+    assert hasattr(ports, "ResultCache")
+    assert not hasattr(ports, "GitHubReporter")

@@ -77,7 +77,7 @@ def test_markdown_escapes_external_fields() -> None:
     assert "seed" in md
     assert "0.05" in md or "alpha" in md
     assert "local or visible" in md.lower()
-    assert "v0.2" in md
+    assert "randi run" in md.lower()
 
 
 def test_markdown_prints_defaults_and_overrides() -> None:

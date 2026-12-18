@@ -18,6 +18,12 @@ from randi.cli.fingerprint import (
     configure_fingerprint_parser,
     run_fingerprint,
 )
+from randi.cli.run import (
+    RUN_DESCRIPTION,
+    RUN_HELP,
+    configure_run_parser,
+    run_run,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,8 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Anti-Goodhart promotion gate for LLM apps. Compares baseline "
             "and candidate evaluations and returns APPROVE, INCONCLUSIVE, "
-            "or BLOCK. The compare command is for local or visible runs; "
-            "trusted holdout execution is v0.2."
+            "or BLOCK. Use `randi run` for trusted holdout execution; "
+            "`randi compare` is for local or visible runs."
         ),
     )
     parser.add_argument(
@@ -49,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
         description=FINGERPRINT_DESCRIPTION,
     )
     configure_fingerprint_parser(fingerprint)
+    run = subparsers.add_parser(
+        "run",
+        help=RUN_HELP,
+        description=RUN_DESCRIPTION,
+    )
+    configure_run_parser(run)
     return parser
 
 
@@ -59,5 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_compare(args)
     if args.command == "fingerprint":
         return run_fingerprint(args)
+    if args.command == "run":
+        return run_run(args)
     parser.print_help()
     return 0

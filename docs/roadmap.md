@@ -2,7 +2,7 @@
 
 How-to for *when* work lands. Product cut: [ADR 0001](decisions/0001-positioning-license-and-scope.md). Ports: [ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md).
 
-Randi is a **library + CLI**. The GitHub Action is v0.2. Optimizer + MCP are v0.3+.
+Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action is M4 (rest of v0.2). Optimizer + MCP are v0.3+.
 
 ## v0.1 (M0–M2) — deterministic core
 
@@ -14,7 +14,7 @@ Token-free. Pure Python + Pydantic. No Action, no vault runner, no optimizer.
 | **M1** | Domain contracts + JSONL schema + stats (paired percentile bootstrap, exact McNemar, pass^k, abstention, confident error) + decision engine + `randi compare` (JSONL, Markdown/JSON reporters). Tests use synthetic fixtures; SciPy cross-checks in the dev extra. `randi compare` is for local/`visible` runs only |
 | **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK. HMAC shingle **FPR on standard phrases remains unverified**. |
 
-v0.1 ports only: `EvalResultSource`, `ChangeInspector`, `Reporter`.
+v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache` (`GitHubReporter` remains M4).
 
 ### DeepEval import (verified against 4.3.6)
 
@@ -29,15 +29,22 @@ Design review of `confident-ai/deepeval` 4.3.6 (`pyproject.toml`, commit `125713
 
 ## v0.2 — trusted runner and Action
 
-* Isolated `AppRunner` (candidate subprocess: no vault/secrets, `shell=False`).
-* `SqliteCache` keyed by immutable digests.
-* `HoldoutVault` with query counter.
+### M3 — trusted execution core (this milestone)
+
+* Isolated `AppRunner` (candidate subprocess: no vault/secrets, `shell=False`, timeout and output caps).
+* `SqliteCache` keyed by immutable SHA-256 digests (`case_digest`, `runner_digest`, `scorer_digest`, `trial_index`, `schema_version`).
+* `HoldoutVault` with a monotonic, fail-closed query counter.
+* Built-in `json-exact` scorer (token-free) and `randi run`.
+* Boundary documented in [ADR 0007](decisions/0007-trusted-execution-boundary.md).
+
+### M4 — not in this tree
+
 * `DeepEvalAdapter` `run` mode in the trusted job.
 * Thin GitHub Action: install library, run CLI, comment aggregates, fail the job on BLOCK.
 * Fork policy: no holdout on untrusted fork events; maintainer trigger on an **immutable commit SHA**. No `pull_request_target` + PR checkout.
 * Action default: CLI exit `10` (INCONCLUSIVE) is a non-blocking warning.
 
-**Validate here (unverified #1):** GitHub Actions secret size limit, and whether a check can conclude `neutral`.
+**Validate in M4 (unverified #1):** GitHub Actions secret size limit, and whether a check can conclude `neutral`.
 
 ## v0.3+ — optimizer demo and MCP
 

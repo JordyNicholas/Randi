@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. M2 ships `ChangeInspector` (HMAC-SHA256 vault fingerprints + protected paths), DeepEval **import** (no `deepeval` runtime package), `randi fingerprint`, and a synthetic structured-extraction demo with a scripted cheater the gate blocks.
+Pre-alpha. M3 ships trusted `randi run` (isolated `AppRunner`, `HoldoutVault` query counter, digest-keyed `SqliteCache`, JSON exact scorer). M2 still ships `ChangeInspector`, DeepEval **import** (no `deepeval` runtime package), `randi fingerprint`, and a synthetic structured-extraction demo with a scripted cheater the gate blocks. The GitHub Action and DeepEval **run** mode are not in this tree yet.
 
 ```bash
 uv sync --locked
@@ -26,9 +26,25 @@ uv run randi --version
 
 Requires Python 3.13+. Runtime dependencies: the standard library and `pydantic>=2.0` only.
 
+### `randi run`
+
+Trusted holdout execution. Runs baseline and candidate commands on a sealed JSONL vault in an isolated subprocess (`shell=False`, scrubbed environment), scores structured JSON stdout, optionally caches `CaseResult` metadata by immutable SHA-256 digests, and emits the same `GateReport` / exit codes as `compare`. HMAC keys, vault paths, and API tokens are not passed to the child. Raw holdout text and raw candidate output are not written to reports.
+
+```bash
+uv run randi run \
+  --vault cases.jsonl \
+  --baseline "python baseline.py" \
+  --candidate "python candidate.py" \
+  --cache cache.sqlite \
+  --query-state queries.sqlite \
+  --config gate.toml
+```
+
+Commands are shlex-split into argv lists; they are never executed by a shell. `--hmac-key-env` still names an environment variable. `--max-queries` fails closed (exit `2`) when the vault counter is exhausted.
+
 ### `randi compare`
 
-Compare two already-produced eval result files. **This command is for local or `visible` runs.** Trusted holdout execution (isolated runner + vault) is v0.2; a JSONL file produced inside a PR is not a trusted holdout path.
+Compare two already-produced eval result files. **This command is for local or `visible` runs.** Trusted holdout execution uses `randi run`; a JSONL file produced inside a PR is not a trusted holdout path.
 
 ```bash
 uv run randi compare --baseline baseline.jsonl --candidate candidate.jsonl
@@ -81,16 +97,16 @@ uv run randi compare \
 | Release | What ships |
 |---|---|
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
-| **v0.2** | Isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `DeepEvalAdapter` (`run` mode), thin GitHub Action + fork policy |
+| **v0.2** | **M3 (this tree):** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **Not yet:** `DeepEvalAdapter` `run` mode, thin GitHub Action + fork policy |
 | **v0.3+** | Real optimizer loop (DSPy/GEPA) + MCP server with Thresholdout/Ladder query budget |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 
 ## Architecture
 
-Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `cli/`.
+Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `application/`, `cli/`.
 
-v0.1 implements three ports only — `EvalResultSource`, `ChangeInspector`, `Reporter`. v0.2 ports are documented in [ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md) and are **not** stubbed here.
+v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. `GitHubReporter` is still not stubbed ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md)).
 
 More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md)
 
