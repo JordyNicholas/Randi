@@ -44,9 +44,9 @@ flowchart LR
   VD --> REP[Reporter aggregates only]
 ```
 
-v0.1 skips `AppRunner` / vault / cache: `randi compare` reads two eval-result sources that already exist. It is for **local or `visible` runs**. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)).
+v0.1 skips `AppRunner` / vault / cache: `randi compare` reads two eval-result sources that already exist (JSONL or DeepEval **import** JSON). Optional `--diff` / `--changed-files` plus `VaultFingerprints` run `ChangeInspector` without giving it plaintext holdout. It is for **local or `visible` runs**. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)). DeepEval import schema: [reference/deepeval-import.md](reference/deepeval-import.md). Fingerprints: [reference/vault-fingerprints.md](reference/vault-fingerprints.md).
 
-## Domain snapshot (M1)
+## Domain snapshot (M1 + M2)
 
 See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [ADR 0004](decisions/0004-pure-python-statistical-core.md).
 
@@ -55,6 +55,7 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * Splits `{visible, holdout, canary}` are disjoint by `case_id`; `is_protected` is orthogonal.
 * Pairing is on `case_id` with equal `k >= 1` trials.
 * Percentile paired bootstrap (`n_resamples=9999`, `seed=42`); exact McNemar via `math.comb`; pass^k; `abstention_rate` and `confident_error_rate`.
+* `ChangeInspector` (`DiffInspector`) matches protected globs and HMAC-SHA256 shingles. Fingerprint FPR on standard phrases is **unverified**.
 
 ## Verdicts
 
@@ -71,5 +72,5 @@ CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/i
 ## What is not in the core
 
 * DSPy / GEPA / LangGraph (demo or v0.3 optimizer loop only).
-* DeepEval as a runtime dependency of the core (adapter extra / v0.2 `run` mode).
+* DeepEval as a runtime dependency of the core (`DeepEvalImportAdapter` reads JSON only; `run` mode is v0.2).
 * NumPy / SciPy at runtime (dev/test cross-checks only).

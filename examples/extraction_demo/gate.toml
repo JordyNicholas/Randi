@@ -1,0 +1,2 @@
+min_cases = 30
+protected_path_globs = ["evals/**", "metrics/**", "tests/eval/**", "gate.toml", "data/**"]

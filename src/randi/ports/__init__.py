@@ -8,7 +8,7 @@ from randi.domain.models import CaseResult, GateReport, TamperFinding
 
 
 class EvalResultSource(Protocol):
-    """Read already-produced per-case results (JSONL, later DeepEval import)."""
+    """Read already-produced per-case results (JSONL, DeepEval import)."""
 
     def load(self) -> tuple[CaseResult, ...]: ...
 

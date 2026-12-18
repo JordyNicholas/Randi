@@ -6,6 +6,7 @@ No I/O and no framework, ORM, or HTTP types. Statistical policy has no I/O
 
 from randi.domain.errors import ContractError, DomainError
 from randi.domain.evaluator import evaluate
+from randi.domain.fingerprints import VaultFingerprints
 from randi.domain.models import (
     CaseResult,
     ChangeOrigin,
@@ -39,6 +40,7 @@ __all__ = [
     "TamperCode",
     "TamperFinding",
     "Variant",
+    "VaultFingerprints",
     "WarningCode",
     "evaluate",
 ]

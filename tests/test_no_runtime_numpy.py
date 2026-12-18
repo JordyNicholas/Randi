@@ -24,7 +24,7 @@ def test_src_randi_has_no_numpy_or_scipy_imports() -> None:
     offenders: list[str] = []
     for path in ROOT.rglob("*.py"):
         imported = _imported_modules(path)
-        if imported & {"numpy", "scipy"}:
+        if imported & {"numpy", "scipy", "deepeval"}:
             offenders.append(str(path.relative_to(ROOT.parent.parent)))
     assert offenders == []
 

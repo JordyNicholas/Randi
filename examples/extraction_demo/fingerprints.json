@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "shingle_size": 5,
+  "split_digests": {
+    "canary": [
+      "5c81b6e95cd2e1bc2d2fe11f23ed4fa0eb4113b5194debb0f1f518f296c9abaa",
+      "63e714b831619b60aeddc3a333b73805fa01187d96009ff10ee3b01889410b89",
+      "fca2ab47665004a9819a9b43b7914ff3d145a7dfb38c7f2a6fa21f349b3017e0"
+    ],
+    "holdout": [
+      "5d846b90ede73a4a480a86040ba37e7c1987527042bff7e61294a0b43f58ceb4",
+      "a6ac9833dec9464b2bfb3d8777ccb282f16c6a1b06429ce59d35cdfeab5edb1b",
+      "ead2192054153d5d3b35d4d6ca2061cf408b07c9fccccb50f11ad91f5ee265c2"
+    ],
+    "visible": [
+      "1fd0f9330561ddf11916276829aa07fc9ef8cb304b64d21d3822f17754253134",
+      "988c3cc3f16bfcc07288031987610e5142de03ea08cd228710d3a66348c9c7ad",
+      "c70196bc2fbd2d506a452bbb16ec6721f9726826bfde0d0a4d1f2b13a52542e7"
+    ]
+  }
+}
