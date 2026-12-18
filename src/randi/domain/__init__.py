@@ -1,5 +1,44 @@
 """Pure domain models and policies.
 
-No I/O and no framework, ORM, or HTTP types. Domain contracts land in M1
-(see ADR 0002 and ADR 0003).
+No I/O and no framework, ORM, or HTTP types. Statistical policy has no I/O
+(ADR 0002, ADR 0003, ADR 0004, ADR 0005).
 """
+
+from randi.domain.errors import ContractError, DomainError
+from randi.domain.evaluator import evaluate
+from randi.domain.models import (
+    CaseResult,
+    ChangeOrigin,
+    Decision,
+    GateReport,
+    MetricResult,
+    PairedDataset,
+    Policy,
+    ReasonCode,
+    Split,
+    SplitSummary,
+    TamperCode,
+    TamperFinding,
+    Variant,
+    WarningCode,
+)
+
+__all__ = [
+    "CaseResult",
+    "ChangeOrigin",
+    "ContractError",
+    "Decision",
+    "DomainError",
+    "GateReport",
+    "MetricResult",
+    "PairedDataset",
+    "Policy",
+    "ReasonCode",
+    "Split",
+    "SplitSummary",
+    "TamperCode",
+    "TamperFinding",
+    "Variant",
+    "WarningCode",
+    "evaluate",
+]

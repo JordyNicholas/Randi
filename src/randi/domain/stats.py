@@ -1,0 +1,139 @@
+"""Pure-Python statistical core. Runtime: stdlib + Pydantic only (ADR 0004)."""
+
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Sequence
+from typing import NamedTuple
+
+from randi.domain.models import CaseResult
+
+
+class BootstrapResult(NamedTuple):
+    delta: float
+    ci_low: float
+    ci_high: float
+    n_resamples: int
+    seed: int
+
+
+def percentile(samples: Sequence[float], q: float) -> float:
+    """Linear-interpolation percentile (NumPy `method="linear"`). `q` is in [0, 100]."""
+    if not samples:
+        raise ValueError("percentile of an empty sample")
+    if q < 0 or q > 100:
+        raise ValueError("q must be in [0, 100]")
+    ordered = sorted(samples)
+    n = len(ordered)
+    if n == 1:
+        return ordered[0]
+    pos = (n - 1) * (q / 100.0)
+    lo_i = math.floor(pos)
+    hi_i = math.ceil(pos)
+    if lo_i == hi_i:
+        return ordered[lo_i]
+    weight = pos - lo_i
+    return ordered[lo_i] * (1.0 - weight) + ordered[hi_i] * weight
+
+
+def paired_percentile_bootstrap(
+    baseline: Sequence[float],
+    candidate: Sequence[float],
+    *,
+    n_resamples: int = 9999,
+    seed: int = 42,
+    alpha: float = 0.05,
+) -> BootstrapResult:
+    """Paired percentile bootstrap of mean(candidate - baseline).
+
+    Resamples case indices once per replicate and applies them to both series.
+    Uses `random.Random(seed)` — not the global RNG, and not NumPy.
+    """
+    if len(baseline) != len(candidate):
+        raise ValueError("paired arrays must have equal length")
+    n = len(baseline)
+    if n == 0:
+        raise ValueError("need at least one paired case")
+    if n_resamples < 1:
+        raise ValueError("n_resamples must be >= 1")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be in (0, 1)")
+
+    base = list(baseline)
+    cand = list(candidate)
+    point = sum(c - b for b, c in zip(base, cand, strict=True)) / n
+    rng = random.Random(seed)
+    dist: list[float] = []
+    for _ in range(n_resamples):
+        total = 0.0
+        for _i in range(n):
+            j = rng.randrange(n)
+            total += cand[j] - base[j]
+        dist.append(total / n)
+    lo = percentile(dist, 100.0 * alpha / 2.0)
+    hi = percentile(dist, 100.0 * (1.0 - alpha / 2.0))
+    return BootstrapResult(
+        delta=point, ci_low=lo, ci_high=hi, n_resamples=n_resamples, seed=seed
+    )
+
+
+def exact_mcnemar(b: int, c: int) -> float:
+    """Two-sided exact McNemar p-value via binomial / `math.comb`.
+
+    `b` = candidate won and baseline lost; `c` = candidate lost and baseline won.
+    """
+    if b < 0 or c < 0:
+        raise ValueError("discordant counts must be >= 0")
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    numer = sum(math.comb(n, i) for i in range(k + 1))
+    pvalue = 2.0 * numer / (2**n)
+    return 1.0 if pvalue > 1.0 else float(pvalue)
+
+
+def pass_at_k(
+    success_counts: Sequence[int],
+    *,
+    n_trials: int,
+    k: int,
+) -> float | None:
+    """τ-bench unbiased pass^k: mean over tasks of C(c, k) / C(n, k).
+
+    If `n < k` or `c < k`, that task contributes 0. Empty input returns None.
+    """
+    if n_trials < 1 or k < 1:
+        raise ValueError("n_trials and k must be >= 1")
+    if not success_counts:
+        return None
+    scores: list[float] = []
+    for successes in success_counts:
+        if n_trials < k or successes < k:
+            scores.append(0.0)
+        else:
+            scores.append(math.comb(successes, k) / math.comb(n_trials, k))
+    return sum(scores) / len(scores)
+
+
+def abstention_and_confident_error_rates(
+    rows: Sequence[CaseResult],
+) -> tuple[float | None, float | None]:
+    """Return `(abstention_rate, confident_error_rate)` or `(None, None)`.
+
+    `n_valid` excludes infrastructure rows (`passed is None`). Rates are None
+    when no row produced the honesty signal (`abstained is not None`) — never
+    a fake `0.0`. `n_incorrect` counts `abstained is False` and `correct is False`.
+    """
+    honesty = [
+        row for row in rows if row.passed is not None and row.abstained is not None
+    ]
+    if not honesty:
+        return None, None
+    n_valid = len(honesty)
+    n_abstained = sum(1 for row in honesty if row.abstained is True)
+    n_incorrect = sum(
+        1 for row in honesty if row.abstained is False and row.correct is False
+    )
+    return n_abstained / n_valid, n_incorrect / n_valid

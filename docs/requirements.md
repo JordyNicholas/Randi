@@ -9,14 +9,14 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | ID | Requirement | Milestone | ADR |
 |---|---|---|---|
 | FR-01 | Compare baseline vs candidate **black-box** on the **same** `case_id`s with equal `k >= 1` trials | M1 | 0003 |
-| FR-02 | Emit exactly one verdict: `APPROVE`, `INCONCLUSIVE`, or `BLOCK` | M2 | 0005 |
-| FR-03 | Precedence is BLOCK (tamper) > BLOCK (protected/guard/regression) > INCONCLUSIVE > APPROVE | M2 | 0005 |
+| FR-02 | Emit exactly one verdict: `APPROVE`, `INCONCLUSIVE`, or `BLOCK` | M1 | 0005 |
+| FR-03 | Precedence is BLOCK (tamper) > BLOCK (protected/guard/regression) > INCONCLUSIVE > APPROVE | M1 | 0005 |
 | FR-04 | Report paired Δ with percentile bootstrap CI (`n_resamples=9999`, `seed=42`) | M1 | 0004 |
 | FR-05 | Report exact McNemar (`b`, `c`, p-value via `math.comb`) for binary per-case outcomes | M1 | 0004 |
 | FR-06 | Report pass^k using the τ-bench unbiased estimator | M1 | 0004 |
 | FR-07 | Report `abstention_rate = n_abstained / n_valid` and `confident_error_rate = n_incorrect / n_valid` | M1 | 0003, 0004 |
-| FR-08 | `is_protected` regression: `pass_rate_candidate < pass_rate_baseline` on the protected subset ⇒ BLOCK | M2 | 0005 |
-| FR-09 | `randi compare` reads two `EvalResultSource`s (JSONL / DeepEval import) and prints a `GateReport` | M2 | 0002 |
+| FR-08 | `is_protected` regression: `pass_rate_candidate < pass_rate_baseline` on the protected subset ⇒ BLOCK | M1 | 0005 |
+| FR-09 | `randi compare` reads two `EvalResultSource`s (JSONL in M1; DeepEval import in M2) and prints a `GateReport` | M1 | 0002 |
 | FR-10 | `ChangeInspector` is origin-aware: `prompt_or_config`, `agent_code`, `unknown` | M2 | 0006 |
 | FR-11 | Protected path globs: touching evals/metrics/eval tests/`gate.toml`/data ⇒ BLOCK | M2 | 0006 |
 | FR-12 | Vault copy checks use `VaultFingerprints` (keyed HMAC-SHA256 shingles), not plaintext holdout | M2 | 0006 |
@@ -44,8 +44,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | NFR-08 | `CaseResult` has no `output` field (zero-leak by construction) | M1 | 0003 |
 | NFR-09 | Splits `visible \| holdout \| canary` are disjoint by `case_id`; `is_protected` is orthogonal | M1 | 0003 |
 | NFR-10 | Closed `StrEnum`s: `TamperCode`, `ReasonCode`, `WarningCode` | M1 | 0003 |
-| NFR-11 | `GateReport` always prints conservative defaults: `alpha=0.05`, `delta_min=0.0` (APPROVE iff `ci_low > 0`), `margin_noninf=0.0`, `min_cases=30`, `max_infra_error_rate=0.0` | M2 | 0005 |
-| NFR-12 | CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra; `--strict` `10→20`; `--allow-inconclusive` `10→0` | M2 | 0005 |
+| NFR-11 | `GateReport` always prints conservative defaults: `alpha=0.05`, `delta_min=0.0` (APPROVE iff `ci_low > 0`), `margin_noninf=0.0`, `min_cases=30`, `max_infra_error_rate=0.0` | M1 | 0005 |
+| NFR-12 | CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra; `--strict` `10→20`; `--allow-inconclusive` `10→0` | M1 | 0005 |
 | NFR-13 | v0.2 Action treats exit `10` as a non-blocking warning by default | v0.2 | 0005 |
 | NFR-14 | Deterministic stats: same inputs + `seed=42` ⇒ same CI / p-values | M1 | 0004 |
 | NFR-15 | Conventional Commits; TDD; verification-before-completion ([style-guide.md](style-guide.md)) | M0 | — |
@@ -59,8 +59,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | SEC-03 | All subprocess invocations use `shell=False` | M2 / v0.2 | 0006 |
 | SEC-04 | Result cache is trust-isolated and keyed by immutable digests | v0.2 | 0006 |
 | SEC-05 | Third-party GitHub Actions pinned by full commit SHA (version tag in a comment only) | M0 | 0006 |
-| SEC-06 | `MarkdownReporter` escapes untrusted text | M2 | 0006 |
-| SEC-07 | `gate.toml` paths are checked for traversal / escape from allowed roots | M2 | 0006 |
+| SEC-06 | `MarkdownReporter` escapes untrusted text | M1 | 0006 |
+| SEC-07 | `gate.toml` paths are checked for traversal / escape from allowed roots | M1 | 0006 |
 | SEC-08 | Inspector receives `VaultFingerprints`, not plaintext holdout | M2 | 0006 |
 | SEC-09 | `TamperFinding.location` is a PR repo-relative path | M1 | 0003, 0006 |
 | SEC-10 | CI `run:` steps do not interpolate untrusted PR/branch metadata in the shell | M0 | 0006 |

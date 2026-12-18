@@ -11,8 +11,8 @@ Token-free. Pure Python + Pydantic. No Action, no vault runner, no optimizer.
 | Milestone | Done when |
 |---|---|
 | **M0** (this PR) | `uv` scaffold, hexagonal layout, CLI `--help`/`--version`, SHA-pinned CI, MADR ADRs, Diátaxis docs |
-| **M1** | Domain contracts + JSONL schema + stats (paired percentile bootstrap, exact McNemar, pass^k, abstention, confident error). Tests use synthetic fixtures; SciPy cross-checks in the dev extra |
-| **M2** | Policy + reporters + `randi compare` + `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK |
+| **M1** | Domain contracts + JSONL schema + stats (paired percentile bootstrap, exact McNemar, pass^k, abstention, confident error) + decision engine + `randi compare` (JSONL, Markdown/JSON reporters). Tests use synthetic fixtures; SciPy cross-checks in the dev extra. `randi compare` is for local/`visible` runs only |
+| **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK |
 
 v0.1 ports only: `EvalResultSource`, `ChangeInspector`, `Reporter`.
 
