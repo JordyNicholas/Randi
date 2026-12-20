@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from randi.domain.errors import ContractError
 from randi.domain.models import CaseResult, Variant
+from randi.domain.paths import read_text_limited
 
 
 class JsonlSource:
@@ -18,12 +19,7 @@ class JsonlSource:
         self._variant = variant
 
     def load(self) -> tuple[CaseResult, ...]:
-        try:
-            text = self._path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise ContractError(
-                f"cannot read eval results {self._path}: {exc}"
-            ) from exc
+        text = read_text_limited(self._path, what="eval results")
 
         rows: list[CaseResult] = []
         for line_no, raw in enumerate(text.splitlines(), start=1):

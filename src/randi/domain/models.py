@@ -11,7 +11,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from randi.domain.errors import ContractError
-from randi.domain.paths import is_repo_relative
+from randi.domain.paths import is_repo_relative, read_text_limited
 
 Split = Literal["visible", "holdout", "canary"]
 Variant = Literal["baseline", "candidate"]
@@ -146,9 +146,10 @@ class Policy(DomainModel):
     def load(cls, path: Path, *, root: Path | None = None) -> Policy:
         """Load policy from `gate.toml`. Paths/globs must be repo-relative."""
         del root  # syntactic glob checks do not resolve against the filesystem
+        text = read_text_limited(path, what="policy")
         try:
-            payload: object = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+            payload: object = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
             raise ContractError(f"cannot read policy file {path}: {exc}") from exc
         return cls.model_validate(payload)
 

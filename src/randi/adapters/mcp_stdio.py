@@ -181,6 +181,12 @@ class McpStdioServer:
         except json.JSONDecodeError:
             _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
             return
+        except RecursionError:
+            _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
+            return
+        except ValueError:
+            _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
+            return
         if isinstance(payload, list):
             _write_json(stdout, _error_obj(None, INVALID_REQUEST, "Invalid Request"))
             return

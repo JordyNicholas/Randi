@@ -75,6 +75,9 @@ class StdioMcpClient:
     def adaptive_query(self, visible_score: float) -> dict[str, object]:
         return self._tool("adaptive_query", {"visible_score": visible_score})
 
+    def gate_summary(self) -> dict[str, object]:
+        return self._tool("gate_summary", {})
+
     def close(self) -> None:
         try:
             if self._proc.stdin is not None:
@@ -83,11 +86,17 @@ class StdioMcpClient:
             pass
         try:
             self._proc.wait(timeout=5)
+            return
         except subprocess.TimeoutExpired:
             self._proc.kill()
-            self._proc.wait(timeout=5)
         except OSError:
-            pass
+            return
+        try:
+            self._proc.wait(timeout=5)
+        except subprocess.TimeoutExpired as exc:
+            raise McpClientError("mcp process did not exit") from exc
+        except OSError:
+            return
 
     def _tool(self, name: str, arguments: Mapping[str, object]) -> dict[str, object]:
         result = self._request(
@@ -167,7 +176,10 @@ class StdioMcpClient:
         supports sockets, not pipe file descriptors; this client is Unix-only.
         """
         deadline = time.monotonic() + self._timeout_seconds
-        fd = self._stdout.fileno()
+        try:
+            fd = self._stdout.fileno()
+        except (OSError, ValueError) as exc:
+            raise McpClientError("mcp read failed") from exc
         while True:
             newline_at = self._buf.find(b"\n")
             if newline_at != -1:
@@ -185,11 +197,17 @@ class StdioMcpClient:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise McpClientError("mcp read timeout")
-            # POSIX pipes only; Windows select() does not accept pipe fds.
-            ready, _, _ = select.select([fd], [], [], remaining)
+            try:
+                # POSIX pipes only; Windows select() does not accept pipe fds.
+                ready, _, _ = select.select([fd], [], [], remaining)
+            except (OSError, ValueError) as exc:
+                raise McpClientError("mcp read failed") from exc
             if not ready:
                 raise McpClientError("mcp read timeout")
-            chunk = os.read(fd, _READ_CHUNK)
+            try:
+                chunk = os.read(fd, _READ_CHUNK)
+            except (OSError, ValueError) as exc:
+                raise McpClientError("mcp read failed") from exc
             if chunk == b"":
                 raise McpClientError("mcp closed stdout")
             self._buf.extend(chunk)

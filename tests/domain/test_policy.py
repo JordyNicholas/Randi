@@ -49,6 +49,49 @@ def test_load_rejects_absolute_and_traversal_globs(tmp_path: Path) -> None:
         Policy.load(path, root=tmp_path)
 
 
+def test_oversized_toml_fails_closed_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.helpers import paired_cases
+
+    from randi.cli import main
+    from randi.domain.paths import MAX_INPUT_BYTES
+
+    path = tmp_path / "huge.toml"
+    path.write_bytes(b"x" * (MAX_INPUT_BYTES + 1))
+    with pytest.raises(ContractError, match="size limit") as exc_info:
+        Policy.load(path, root=tmp_path)
+    assert "Traceback" not in str(exc_info.value)
+    rows = paired_cases(2, baseline_passed=False, candidate_passed=True)
+    baseline = tmp_path / "baseline.jsonl"
+    candidate = tmp_path / "candidate.jsonl"
+    baseline.write_text(
+        "\n".join(row.model_dump_json() for row in rows if row.variant == "baseline")
+        + "\n",
+        encoding="utf-8",
+    )
+    candidate.write_text(
+        "\n".join(row.model_dump_json() for row in rows if row.variant == "candidate")
+        + "\n",
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "compare",
+            "--baseline",
+            str(baseline),
+            "--candidate",
+            str(candidate),
+            "--config",
+            str(path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "Traceback" not in captured.err
+    assert "size limit" in captured.err
+
+
 def test_alpha_bounds() -> None:
     with pytest.raises(ValidationError):
         Policy(alpha=0.0)

@@ -52,6 +52,33 @@ def test_rejects_invalid_json_and_schema(tmp_path: Path) -> None:
         JsonlSource(path, variant="baseline").load()
 
 
+def test_oversized_jsonl_fails_closed_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from randi.cli import main
+    from randi.domain.paths import MAX_INPUT_BYTES
+
+    path = tmp_path / "huge.jsonl"
+    path.write_bytes(b"x" * (MAX_INPUT_BYTES + 1))
+    with pytest.raises(ContractError, match="size limit") as exc_info:
+        JsonlSource(path, variant="baseline").load()
+    assert "Traceback" not in str(exc_info.value)
+    code = main(
+        [
+            "compare",
+            "--baseline",
+            str(path),
+            "--candidate",
+            str(path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "Traceback" not in captured.err
+    assert "Traceback" not in captured.out
+    assert "size limit" in captured.err
+
+
 def test_skips_blank_lines(tmp_path: Path) -> None:
     path = tmp_path / "rows.jsonl"
     row = case_result(case_id="alpha", variant="candidate")
