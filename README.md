@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. M4 ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run` (isolated `AppRunner`, `HoldoutVault` query counter, digest-keyed `SqliteCache`, JSON exact scorer). M2 still ships `ChangeInspector`, DeepEval **import** (no `deepeval` runtime package), `randi fingerprint`, and a synthetic structured-extraction demo with a scripted cheater the gate blocks.
+Pre-alpha. M5 ships `randi mcp`: a stdio JSON-RPC 2.0 MCP server that exposes **aggregates only**, with a Thresholdout / Ladder query budget ([ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`.
 
 ```bash
 uv sync --locked
@@ -25,6 +25,23 @@ uv run randi --version
 ```
 
 Requires Python 3.13+. Runtime dependencies: the standard library and `pydantic>=2.0` only.
+
+### `randi mcp`
+
+Stdio MCP server (line-delimited JSON-RPC 2.0). Tools return released aggregates and budget status only — never holdout text, `case_id`s, or per-case scores. Operator binds the budget DB, mechanism, and holdout aggregate at startup; MCP callers cannot pass vault paths or runner commands.
+
+```bash
+uv run randi mcp \
+  --budget-db budget.sqlite \
+  --mechanism thresholdout \
+  --max-budget 8 \
+  --threshold 0.04 \
+  --sigma 0.01 \
+  --rng csprng \
+  --holdout-score 0.62
+```
+
+`--mechanism ladder` requires `--eta`. `--holdout-results` JSONL may replace `--holdout-score` (holdout candidate pass rate is computed once at start). `--rng seeded` (default seed `42`) is for tests; it is not the papers' private randomness. This is the reusable-holdout *mechanism*, not a differential-privacy guarantee.
 
 ### `randi run`
 
@@ -110,7 +127,7 @@ uv run randi compare \
 |---|---|
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
 | **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4 (this tree):** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
-| **v0.3+** | Real optimizer loop (DSPy/GEPA) + MCP server with Thresholdout/Ladder query budget |
+| **v0.3** | **M5 (this tree):** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6 (next):** optimizer consumer demo (DSPy/GEPA) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 

@@ -74,7 +74,7 @@ uv run python scripts/check_runtime_licenses.py
 ## Hexagonal boundaries
 
 * `domain/` does not import `adapters`, `cli`, `application`, `subprocess`, `sqlite3`, Git, DeepEval, or HTTP types.
-* Ports are `typing.Protocol`. M3 implements `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 implements `GitHubReporter` ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md), [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md)).
+* Ports are `typing.Protocol`. M3 implements `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 implements `GitHubReporter`. M5 implements `BudgetLedger` ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md), [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).
 * Map vendor DTOs at the adapter boundary ([ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md)).
 
 ## Citations

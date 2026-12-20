@@ -13,6 +13,8 @@ from randi.adapters.json_reporter import JsonReporter
 from randi.adapters.json_scorer import CallableScorer, JsonExactScorer
 from randi.adapters.jsonl import JsonlSource
 from randi.adapters.markdown import MarkdownReporter
+from randi.adapters.mcp_stdio import McpStdioServer
+from randi.adapters.sqlite_budget import SqliteBudgetLedger
 from randi.adapters.sqlite_cache import NullCache, SqliteCache
 from randi.adapters.subprocess_runner import SubprocessAppRunner
 
@@ -27,7 +29,9 @@ __all__ = [
     "JsonlHoldoutVault",
     "JsonlSource",
     "MarkdownReporter",
+    "McpStdioServer",
     "NullCache",
+    "SqliteBudgetLedger",
     "SqliteCache",
     "SubprocessAppRunner",
 ]

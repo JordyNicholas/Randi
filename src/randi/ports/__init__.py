@@ -1,11 +1,12 @@
-"""Hexagonal ports (`typing.Protocol`). GitHubReporter is M4 (ADR 0002)."""
+"""Hexagonal ports (`typing.Protocol`). BudgetLedger is M5 (ADR 0002, ADR 0009)."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from randi.domain.adaptive import BudgetSnapshot, ReleaseDecision
 from randi.domain.models import CaseResult, GateReport, TamperFinding
 from randi.domain.scoring import ScoreOutcome
 from randi.domain.sealed import SealedCase
@@ -79,6 +80,17 @@ class GitHubReporter(Protocol):
     def publish(self, report: GateReport) -> None: ...
 
 
+class BudgetLedger(Protocol):
+    """Atomic, monotonic adaptive-holdout budget. Fail-closed on corruption."""
+
+    def snapshot(self) -> BudgetSnapshot: ...
+
+    def transact(
+        self,
+        decide: Callable[[BudgetSnapshot], ReleaseDecision],
+    ) -> ReleaseDecision: ...
+
+
 class ResultCache(Protocol):
     """Per-trial cache keyed by immutable SHA-256 digests. Stores CaseResult only."""
 
@@ -106,6 +118,7 @@ class ResultCache(Protocol):
 
 __all__ = [
     "AppRunner",
+    "BudgetLedger",
     "ChangeInspector",
     "EvalResultSource",
     "GitHubReporter",

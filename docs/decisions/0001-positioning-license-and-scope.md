@@ -97,7 +97,7 @@ The original design draft is Portuguese.
 
 **v0.2** — isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with a query counter, `DeepEvalAdapter` (`run` mode), thin GitHub Action + fork policy.
 
-**v0.3+** — real optimizer loop (DSPy/GEPA) + MCP server with Thresholdout/Ladder query budget.
+**v0.3** — M5 MCP server with Thresholdout/Ladder query budget ([ADR 0009](0009-mcp-stdio-and-adaptive-holdout-budget.md)); M6 optimizer consumer demo (DSPy/GEPA).
 
 ### Why the gate exists (verified sources)
 
