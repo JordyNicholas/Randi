@@ -21,8 +21,10 @@ from randi.domain.fingerprints import (
     DEFAULT_SHINGLE_SIZE,
     VaultFingerprints,
     build_vault_fingerprints,
+    digest_in_set,
+    iter_shingles,
     leak_substrings_in_output,
-    matched_splits,
+    unique_shingle_digests,
 )
 from randi.domain.stats import WilsonInterval, wilson_score_interval
 
@@ -156,9 +158,16 @@ def run_calibration(
         fingerprints = build_vault_fingerprints(
             holdout, key, shingle_size=shingle_size, min_hits=1
         )
+        cached = tuple(
+            (
+                doc,
+                unique_shingle_digests(key, iter_shingles(doc.text, shingle_size)),
+            )
+            for doc in candidates
+        )
         for min_hits in min_hits_values:
             configured = fingerprints.model_copy(update={"min_hits": min_hits})
-            confusion = _evaluate(configured, key, candidates)
+            confusion = _evaluate_cached(configured, cached)
             cells.append(
                 SweepCell(
                     shingle_size=shingle_size,
@@ -202,17 +211,23 @@ def production_cell(report: CalibrationReport) -> SweepCell:
     )
 
 
-def _evaluate(
+def _evaluate_cached(
     fingerprints: VaultFingerprints,
-    key: bytes,
-    candidates: Sequence[CorpusDocument],
+    cached: Sequence[tuple[CorpusDocument, tuple[str, ...]]],
 ) -> Confusion:
     tp = fp = tn = fn = 0
     fp_by: Counter[str] = Counter()
     fn_by: Counter[str] = Counter()
-    for doc in candidates:
-        hits = matched_splits(fingerprints, key, doc.text)
-        predicted: Decision = "block" if "holdout" in hits else "clear"
+    known = fingerprints.digest_set("holdout")
+    min_hits = fingerprints.min_hits
+    for doc, digests in cached:
+        hits = 0
+        for digest in digests:
+            if digest_in_set(digest, known):
+                hits += 1
+                if hits >= min_hits:
+                    break
+        predicted: Decision = "block" if hits >= min_hits else "clear"
         actual: Decision = "block" if doc.role == "positive" else "clear"
         if predicted == "block" and actual == "block":
             tp += 1

@@ -74,6 +74,8 @@ def _parse_payload(
         raise ContractError("DeepEval import is empty")
     try:
         payload: object = json.loads(stripped)
+    except RecursionError as exc:
+        raise ContractError("DeepEval import is malformed JSON") from exc
     except json.JSONDecodeError:
         return _parse_jsonl(text, variant=variant)
     if isinstance(payload, list):
@@ -96,6 +98,10 @@ def _parse_jsonl(text: str, *, variant: Variant | None) -> tuple[CaseResult, ...
         try:
             item: object = json.loads(line)
         except json.JSONDecodeError as exc:
+            raise ContractError(
+                f"DeepEval import line {line_no} is malformed JSON"
+            ) from exc
+        except RecursionError as exc:
             raise ContractError(
                 f"DeepEval import line {line_no} is malformed JSON"
             ) from exc

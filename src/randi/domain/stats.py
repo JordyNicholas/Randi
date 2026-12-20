@@ -74,15 +74,17 @@ def paired_percentile_bootstrap(
 
     base = list(baseline)
     cand = list(candidate)
-    point = sum(c - b for b, c in zip(base, cand, strict=True)) / n
+    deltas = [c - b for b, c in zip(base, cand, strict=True)]
+    point = sum(deltas) / n
     rng = random.Random(seed)
+    randrange = rng.randrange
     dist: list[float] = []
+    append = dist.append
     for _ in range(n_resamples):
         total = 0.0
         for _i in range(n):
-            j = rng.randrange(n)
-            total += cand[j] - base[j]
-        dist.append(total / n)
+            total += deltas[randrange(n)]
+        append(total / n)
     lo = percentile(dist, 100.0 * alpha / 2.0)
     hi = percentile(dist, 100.0 * (1.0 - alpha / 2.0))
     return BootstrapResult(

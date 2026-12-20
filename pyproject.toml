@@ -72,6 +72,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 "examples/optimizer_demo/build_demo.py" = ["E402"]
 "examples/optimizer_demo/run_demo.py" = ["E402"]
 "scripts/calibrate_shingles.py" = ["E402"]
+"scripts/benchmark_randi.py" = ["E402"]
 
 [tool.ruff.format]
 docstring-code-format = true

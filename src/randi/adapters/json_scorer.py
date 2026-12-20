@@ -68,3 +68,5 @@ def _parse_json_output(output: bytes) -> object | _Invalid:
         return json.loads(text)
     except json.JSONDecodeError:
         return _INVALID
+    except RecursionError:
+        return _INVALID

@@ -17,7 +17,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Self, cast
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 
 from randi.domain.errors import ContractError
 from randi.domain.models import DomainModel, Split
@@ -35,7 +35,11 @@ DEFAULT_HMAC_KEY_ENV = "RANDI_HMAC_KEY"
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _BOILERPLATE = re.compile(r"[\-=_*#|~`]{2,}")
+_WHITESPACE = re.compile(r"\s+")
 _SPLITS: tuple[Split, ...] = ("holdout", "canary", "visible")
+# Non-Cf invisible token splitters stripped with Cf before space-mapping.
+_CGJ = "\u034f"
+_VARIATION_SELECTORS = frozenset(chr(code) for code in range(0xFE00, 0xFE10))
 
 
 class VaultFingerprints(DomainModel):
@@ -46,12 +50,15 @@ class VaultFingerprints(DomainModel):
     split_digests: dict[Split, tuple[str, ...]] = Field(
         default_factory=lambda: {"holdout": (), "canary": (), "visible": ()}
     )
+    _digest_sets: dict[str, tuple[tuple[str, ...], frozenset[str]]] = PrivateAttr(
+        default_factory=dict
+    )
 
     @field_validator("min_hits", "shingle_size", mode="before")
     @classmethod
-    def _reject_boolean_ints(cls, value: object) -> object:
-        if isinstance(value, bool):
-            raise ValueError("must be an integer, not a boolean")
+    def _strict_int(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("must be an integer, not a boolean, string, or float")
         return value
 
     @field_validator("split_digests", mode="before")
@@ -99,7 +106,13 @@ class VaultFingerprints(DomainModel):
         return self.model_copy(update={"split_digests": filled})
 
     def digest_set(self, split: Split) -> frozenset[str]:
-        return frozenset(self.split_digests.get(split, ()))
+        digests = self.split_digests.get(split, ())
+        cached = self._digest_sets.get(split)
+        if cached is not None and cached[0] is digests:
+            return cached[1]
+        value = frozenset(digests)
+        self._digest_sets[split] = (digests, value)
+        return value
 
     @classmethod
     def load(cls, path: Path) -> VaultFingerprints:
@@ -108,9 +121,15 @@ class VaultFingerprints(DomainModel):
             payload: object = json.loads(text)
         except json.JSONDecodeError as exc:
             raise ContractError("fingerprints JSON is malformed") from exc
-        _assert_no_raw_text_payload(payload)
+        except RecursionError as exc:
+            raise ContractError("fingerprints JSON is malformed") from exc
         try:
+            _assert_no_raw_text_payload(payload)
             loaded = cls.model_validate(payload)
+        except RecursionError as exc:
+            raise ContractError("fingerprints JSON is malformed") from exc
+        except ContractError:
+            raise
         except Exception as exc:
             raise ContractError("fingerprints JSON does not match schema") from exc
         return loaded
@@ -128,33 +147,47 @@ class VaultFingerprints(DomainModel):
         path.write_text(self.to_json(), encoding="utf-8")
 
 
-def normalize_text(text: str) -> str:
-    """Unicode NFKC, strip format chars, lowercase, punctuation to space.
+def _is_stripped_invisible(char: str) -> bool:
+    if unicodedata.category(char) == "Cf":
+        return True
+    return char == _CGJ or char in _VARIATION_SELECTORS
 
-    Format / zero-width characters (Unicode category ``Cf``) are removed
-    **before** non-alphanumeric characters are mapped to spaces. Otherwise
-    inserting ``U+200B`` / ``U+200C`` / ``U+200D`` / ``U+FEFF`` / ``U+00AD`` /
-    ``U+2060`` would split tokens and evade HMAC shingle matching.
 
-    Cross-script homoglyphs (for example Cyrillic ``U+0430`` vs Latin ``a``)
-    are **out of scope**: NFKC does not fold them, and this function does
-    not claim to.
-    """
-    if "\x00" in text:
-        raise ContractError("text contains a null byte")
-    normalized = unicodedata.normalize("NFKC", text)
-    stripped = "".join(
-        char for char in normalized if unicodedata.category(char) != "Cf"
-    )
-    stripped = _BOILERPLATE.sub(" ", stripped)
+def _map_punct_and_collapse(text: str) -> str:
     pieces: list[str] = []
-    for char in stripped:
+    for char in text:
         if char.isalnum() or char.isspace():
             pieces.append(char)
         else:
             pieces.append(" ")
-    collapsed = re.sub(r"\s+", " ", "".join(pieces)).strip().lower()
-    return collapsed
+    return _WHITESPACE.sub(" ", "".join(pieces)).strip().lower()
+
+
+def normalize_text(text: str) -> str:
+    """Unicode NFKC, strip invisible splitters, lowercase, punctuation to space.
+
+    Stripped **before** non-alphanumeric characters are mapped to spaces:
+
+    - Unicode category ``Cf`` (``U+200B`` / ``U+200C`` / ``U+200D`` /
+      ``U+FEFF`` / ``U+00AD`` / ``U+2060``, …)
+    - Combining grapheme joiner ``U+034F`` (category ``Mn``)
+    - Variation selectors ``U+FE00``-``U+FE0F`` (includes ``U+FE0E`` / ``U+FE0F``)
+
+    Honest boundaries this function does **not** claim:
+
+    - Other ``Mn`` combining marks are not stripped.
+    - Non-whitespace ``Cc`` controls (for example ``U+0001``) map to spaces
+      and **can** split tokens.
+    - Cross-script homoglyphs (for example Cyrillic ``U+0430`` vs Latin ``a``)
+      are out of scope: NFKC does not fold them.
+    """
+    if "\x00" in text:
+        raise ContractError("text contains a null byte")
+    if text.isascii():
+        return _map_punct_and_collapse(_BOILERPLATE.sub(" ", text))
+    normalized = unicodedata.normalize("NFKC", text)
+    stripped = "".join(char for char in normalized if not _is_stripped_invisible(char))
+    return _map_punct_and_collapse(_BOILERPLATE.sub(" ", stripped))
 
 
 def tokenize(text: str) -> tuple[str, ...]:
@@ -284,16 +317,27 @@ def matched_splits(
     return tuple(hits)
 
 
-def _unique_shingle_digests(key: bytes, shingles: Sequence[str]) -> tuple[str, ...]:
+def unique_shingle_digests(key: bytes, shingles: Sequence[str]) -> tuple[str, ...]:
+    """HMAC-SHA256 each shingle once, de-duplicated, using a pre-keyed HMAC copy."""
+    require_hmac_key(key)
+    if not shingles:
+        return ()
+    template = hmac.new(key, digestmod=hashlib.sha256)
     seen: set[str] = set()
     ordered: list[str] = []
     for shingle in shingles:
-        digest = hmac_shingle_digest(key, shingle)
+        hasher = template.copy()
+        hasher.update(shingle.encode("utf-8"))
+        digest = hasher.hexdigest()
         if digest in seen:
             continue
         seen.add(digest)
         ordered.append(digest)
     return tuple(ordered)
+
+
+def _unique_shingle_digests(key: bytes, shingles: Sequence[str]) -> tuple[str, ...]:
+    return unique_shingle_digests(key, shingles)
 
 
 def _hits_against_split(
@@ -327,17 +371,18 @@ def _valid_env_name(name: str) -> bool:
 
 def _assert_no_raw_text_payload(payload: object) -> None:
     """Refuse to persist or load a fingerprints document that carries text."""
-    if isinstance(payload, dict):
-        mapping = cast(dict[object, object], payload)
-        forbidden = {"text", "case_id", "input", "output", "actual_output"}
-        keys = {str(key).lower() for key in mapping}
-        if keys & forbidden:
-            raise ContractError("fingerprints must not contain raw text fields")
-        for value in mapping.values():
-            _assert_no_raw_text_payload(value)
-    elif isinstance(payload, list):
-        for item in cast(list[object], payload):
-            _assert_no_raw_text_payload(item)
+    stack: list[object] = [payload]
+    forbidden = {"text", "case_id", "input", "output", "actual_output"}
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            mapping = cast(dict[object, object], item)
+            keys = {str(key).lower() for key in mapping}
+            if keys & forbidden:
+                raise ContractError("fingerprints must not contain raw text fields")
+            stack.extend(mapping.values())
+        elif isinstance(item, list):
+            stack.extend(cast(list[object], item))
 
 
 def records_from_jsonl(path: Path) -> tuple[tuple[Split, str], ...]:
@@ -351,6 +396,10 @@ def records_from_jsonl(path: Path) -> tuple[tuple[Split, str], ...]:
         try:
             payload: object = json.loads(line)
         except json.JSONDecodeError as exc:
+            raise ContractError(
+                f"fingerprint source line {line_no} is malformed JSON"
+            ) from exc
+        except RecursionError as exc:
             raise ContractError(
                 f"fingerprint source line {line_no} is malformed JSON"
             ) from exc

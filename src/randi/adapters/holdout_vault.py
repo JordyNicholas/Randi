@@ -51,6 +51,8 @@ class JsonlHoldoutVault:
                 payload: object = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise ContractError(f"vault row {line_no} is invalid") from exc
+            except RecursionError as exc:
+                raise ContractError(f"vault row {line_no} is invalid") from exc
             if not isinstance(payload, dict):
                 raise ContractError(f"vault row {line_no} is invalid")
             data = cast(dict[str, object], payload)

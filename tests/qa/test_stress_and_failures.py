@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -148,28 +149,34 @@ def test_truncated_wal_fails_closed_or_reopens_consistently(tmp_path: Path) -> N
     ledger = SqliteBudgetLedger(
         path, max_budget=3, mechanism=MechanismKind.THRESHOLDOUT
     )
-    submit_adaptive_query(
-        ledger=ledger,
-        visible_score=0.9,
-        holdout_score=0.1,
-        thresholdout=ThresholdoutParams(threshold=0.0, sigma=0.0),
-        ladder=None,
-        noise=SeededNoise(seed=1),
-    )
-    wal = Path(str(path) + "-wal")
-    if wal.is_file() and wal.stat().st_size > 8:
-        wal.write_bytes(wal.read_bytes()[:8])
+    holder = sqlite3.connect(path, timeout=30)
+    try:
+        holder.execute("PRAGMA journal_mode=WAL")
+        submit_adaptive_query(
+            ledger=ledger,
+            visible_score=0.9,
+            holdout_score=0.1,
+            thresholdout=ThresholdoutParams(threshold=0.0, sigma=0.0),
+            ladder=None,
+            noise=SeededNoise(seed=1),
+        )
+        wal = Path(str(path) + "-wal")
+        assert wal.is_file()
+        payload = wal.read_bytes()
+        if len(payload) > 8:
+            wal.write_bytes(payload[:8])
         try:
-            SqliteBudgetLedger(
+            snap = SqliteBudgetLedger(
                 path, max_budget=3, mechanism=MechanismKind.THRESHOLDOUT
             ).snapshot()
         except ContractError:
             return
-    else:
-        snap = SqliteBudgetLedger(
-            path, max_budget=3, mechanism=MechanismKind.THRESHOLDOUT
-        ).snapshot()
         assert snap.remaining + snap.consumed == 3
+        assert 0 <= snap.remaining <= 3
+        assert 0 <= snap.consumed <= 3
+        assert snap.max_budget == 3
+    finally:
+        holder.close()
 
 
 def test_garbage_header_sqlite_fails_closed(tmp_path: Path) -> None:
@@ -179,6 +186,7 @@ def test_garbage_header_sqlite_fails_closed(tmp_path: Path) -> None:
         SqliteBudgetLedger(path, max_budget=2, mechanism=MechanismKind.THRESHOLDOUT)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file mode bits")
 def test_unwritable_db_path_fails_closed(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     SqliteBudgetLedger(path, max_budget=2, mechanism=MechanismKind.THRESHOLDOUT)
@@ -199,6 +207,7 @@ def test_unwritable_db_path_fails_closed(tmp_path: Path) -> None:
         path.chmod(0o644)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file mode bits")
 def test_read_only_directory_fails_closed(tmp_path: Path) -> None:
     folder = tmp_path / "locked"
     folder.mkdir()
@@ -214,19 +223,37 @@ def test_read_only_directory_fails_closed(tmp_path: Path) -> None:
         folder.chmod(0o755)
 
 
+def _busy_snapshots(db: str, max_budget: int, ready_path: str) -> None:
+    ledger = SqliteBudgetLedger(
+        Path(db),
+        max_budget=max_budget,
+        mechanism=MechanismKind.THRESHOLDOUT,
+    )
+    Path(ready_path).write_text("ready", encoding="utf-8")
+    while True:
+        ledger.snapshot()
+
+
 def test_sigkill_worker_then_reopen_budget_is_consistent(tmp_path: Path) -> None:
     db = tmp_path / "budget.sqlite"
     budget = 4
     SqliteBudgetLedger(db, max_budget=budget, mechanism=MechanismKind.THRESHOLDOUT)
-    queue: Queue[int] = Queue()
-    proc = Process(target=_spend_budget, args=(str(db), budget, 20, queue))
+    ready = tmp_path / "ready"
+    proc = Process(target=_busy_snapshots, args=(str(db), budget, str(ready)))
     proc.start()
-    time.sleep(0.05)
-    if proc.is_alive():
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.is_file() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ready.is_file(), "worker never reached active DB work"
         pid = proc.pid
         assert pid is not None
         os.kill(pid, signal.SIGKILL)
-    proc.join(timeout=10)
+        proc.join(timeout=10)
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=5)
     snap = SqliteBudgetLedger(
         db, max_budget=budget, mechanism=MechanismKind.THRESHOLDOUT
     ).snapshot()
@@ -243,8 +270,8 @@ def test_sigterm_mcp_server_leaves_budget_consistent(tmp_path: Path) -> None:
         threshold=0.0,
         sigma=0.0,
     )
+    client = StdioMcpClient(proc, timeout_seconds=3.0)
     try:
-        client = StdioMcpClient(proc, timeout_seconds=3.0)
         client.initialize()
         client.adaptive_query(0.99)
         pid = proc.pid
@@ -252,6 +279,7 @@ def test_sigterm_mcp_server_leaves_budget_consistent(tmp_path: Path) -> None:
         os.kill(pid, signal.SIGTERM)
         proc.wait(timeout=10)
     finally:
+        client.close()
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
@@ -295,13 +323,15 @@ def test_mcp_client_hung_server_timeout() -> None:
         stderr=subprocess.DEVNULL,
         shell=False,
     )
+    client = StdioMcpClient(proc, timeout_seconds=0.2)
     try:
-        client = StdioMcpClient(proc, timeout_seconds=0.2)
         with pytest.raises(McpClientError, match="timeout"):
             client.initialize()
     finally:
-        proc.kill()
-        proc.wait(timeout=5)
+        client.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_mcp_client_abrupt_stdout_eof() -> None:
@@ -312,15 +342,17 @@ def test_mcp_client_abrupt_stdout_eof() -> None:
         stderr=subprocess.DEVNULL,
         shell=False,
     )
+    client = StdioMcpClient(proc, timeout_seconds=2.0)
     try:
-        client = StdioMcpClient(proc, timeout_seconds=2.0)
         if proc.stdout is not None:
             proc.stdout.close()
         with pytest.raises(McpClientError):
             client.initialize()
     finally:
-        proc.kill()
-        proc.wait(timeout=5)
+        client.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_mcp_client_broken_pipe_on_stdin() -> None:
@@ -334,11 +366,15 @@ def test_mcp_client_broken_pipe_on_stdin() -> None:
     try:
         time.sleep(0.2)
         client = StdioMcpClient(proc, timeout_seconds=2.0)
-        with pytest.raises(McpClientError):
-            client.initialize()
+        try:
+            with pytest.raises(McpClientError):
+                client.initialize()
+        finally:
+            client.close()
     finally:
-        proc.kill()
-        proc.wait(timeout=5)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_mcp_restarts_share_budget_and_never_reset(tmp_path: Path) -> None:
@@ -351,14 +387,16 @@ def test_mcp_restarts_share_budget_and_never_reset(tmp_path: Path) -> None:
             threshold=0.0,
             sigma=0.0,
         )
+        client = StdioMcpClient(proc, timeout_seconds=3.0)
         try:
-            client = StdioMcpClient(proc, timeout_seconds=3.0)
             client.initialize()
             with contextlib.suppress(McpClientError):
                 client.adaptive_query(1.0)
         finally:
-            proc.kill()
-            proc.wait(timeout=5)
+            client.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
     snap = SqliteBudgetLedger(
         db, max_budget=2, mechanism=MechanismKind.THRESHOLDOUT
     ).snapshot()
@@ -371,15 +409,17 @@ def test_mcp_restarts_share_budget_and_never_reset(tmp_path: Path) -> None:
         threshold=0.0,
         sigma=0.0,
     )
+    client = StdioMcpClient(proc, timeout_seconds=3.0)
     try:
-        client = StdioMcpClient(proc, timeout_seconds=3.0)
         client.initialize()
         status = client.budget_status()
         assert int(cast(int, status["budget_consumed"])) == snap.consumed
         assert bool(status["exhausted"]) is (snap.remaining == 0)
     finally:
-        proc.kill()
-        proc.wait(timeout=5)
+        client.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_degenerate_stats_and_evaluate() -> None:
@@ -469,6 +509,34 @@ def test_mcp_server_object_survives_garbage_then_initialize(tmp_path: Path) -> N
     first = json.loads(lines[0])
     assert first["error"]["code"] == PARSE_ERROR
     assert "serverInfo" in json.loads(lines[1])["result"]
+
+
+def test_mcp_client_nested_json_is_content_free() -> None:
+    writer = (
+        "import sys\n"
+        "sys.stdout.buffer.write(('[' * 2000 + '0' + ']' * 2000 + '\\n').encode())\n"
+        "sys.stdout.buffer.flush()\n"
+        "sys.stdin.read(1)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", writer],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        shell=False,
+    )
+    client = StdioMcpClient(proc, timeout_seconds=2.0)
+    try:
+        with pytest.raises(McpClientError, match="json-rpc") as exc_info:
+            client.initialize()
+        message = str(exc_info.value)
+        assert "[" * 20 not in message
+        assert "Traceback" not in message
+    finally:
+        client.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def json_line(payload: dict[str, object]) -> bytes:

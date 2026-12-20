@@ -99,6 +99,8 @@ def load_github_event(path: Path) -> dict[str, object]:
         payload: object = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ContractError("GitHub event JSON is malformed") from exc
+    except RecursionError as exc:
+        raise ContractError("GitHub event JSON is malformed") from exc
     if not isinstance(payload, dict):
         raise ContractError("GitHub event JSON must be an object")
     return cast(dict[str, object], payload)

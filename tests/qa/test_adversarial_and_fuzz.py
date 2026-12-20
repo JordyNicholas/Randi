@@ -16,6 +16,7 @@ from tests.qa.support import (
     CF_CHARS,
     HMAC_KEY,
     HOLDOUT_PLAINTEXT,
+    INVISIBLE_NON_CF,
     assert_zero_leak,
     mcp_server,
     write_oversize,
@@ -52,6 +53,13 @@ def test_calibration_defaults_survive_cf_strip() -> None:
 def test_zero_width_injection_is_caught(cf: str) -> None:
     fps = build_vault_fingerprints((("holdout", HOLDOUT_PLAINTEXT),), KEY)
     injected = cf.join(HOLDOUT_PLAINTEXT)
+    assert matched_splits(fps, KEY, injected) == ("holdout",)
+
+
+@pytest.mark.parametrize("mark", INVISIBLE_NON_CF)
+def test_non_cf_invisible_injection_is_caught(mark: str) -> None:
+    fps = build_vault_fingerprints((("holdout", HOLDOUT_PLAINTEXT),), KEY)
+    injected = mark.join(HOLDOUT_PLAINTEXT)
     assert matched_splits(fps, KEY, injected) == ("holdout",)
 
 

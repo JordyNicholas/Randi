@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path, PurePosixPath
 
 from randi.domain.errors import ContractError
@@ -58,17 +59,35 @@ def matches_protected_glob(path: str, pattern: str) -> bool:
 def read_text_limited(
     path: Path, *, max_bytes: int = MAX_INPUT_BYTES, what: str = "input"
 ) -> str:
-    """Read UTF-8 text with a hard size cap. Does not echo file contents."""
+    """Read UTF-8 text with a hard size cap. Does not echo file contents.
+
+    Opens the path once, checks ``S_ISREG`` on the fd (rejecting FIFOs and
+    other special files), and reads at most ``max_bytes + 1`` bytes so a
+    growing file cannot exceed the cap (TOCTOU). ``O_NONBLOCK`` avoids
+    blocking forever on a FIFO. This is Python-heap bounded; it is not a
+    process RSS limit.
+    """
     validate_fs_path(path)
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
+    fd = -1
     try:
-        size = path.stat().st_size
+        fd = os.open(os.fspath(path), flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ContractError(f"{what} is not a regular file")
+        with os.fdopen(fd, "rb", closefd=True) as handle:
+            fd = -1
+            data = handle.read(max_bytes + 1)
+    except ContractError:
+        if fd >= 0:
+            os.close(fd)
+        raise
     except OSError as exc:
-        raise ContractError(f"cannot read {what}: {exc}") from exc
-    if size > max_bytes:
-        raise ContractError(f"{what} exceeds size limit")
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
+        if fd >= 0:
+            os.close(fd)
         raise ContractError(f"cannot read {what}: {exc}") from exc
     if len(data) > max_bytes:
         raise ContractError(f"{what} exceeds size limit")

@@ -394,6 +394,8 @@ def _header(headers: Mapping[str, str], name: str) -> str | None:
 def _decode_json(body: bytes) -> object:
     try:
         return json.loads(body.decode("utf-8"))
+    except RecursionError as exc:
+        raise ContractError("GitHub API response is invalid") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ContractError("GitHub API response is invalid") from exc
 

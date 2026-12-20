@@ -164,11 +164,11 @@ def test_stored_json_has_no_holdout_text_or_output_field(tmp_path: Path) -> None
         schema_version=CACHE_SCHEMA_VERSION,
         result=row,
     )
-    stored = (
-        sqlite3.connect(tmp_path / "cache.sqlite")
-        .execute("SELECT result_json FROM cached_results")
-        .fetchone()
-    )
+    probe = sqlite3.connect(tmp_path / "cache.sqlite")
+    try:
+        stored = probe.execute("SELECT result_json FROM cached_results").fetchone()
+    finally:
+        probe.close()
     assert stored is not None
     payload = stored[0]
     assert isinstance(payload, str)

@@ -47,6 +47,30 @@ def test_bootstrap_constant_positive_delta() -> None:
     assert result.ci_high == 1.0
 
 
+def _pin_pair(n: int) -> tuple[list[float], list[float]]:
+    baseline = [0.1 * (index % 7) for index in range(n)]
+    candidate = [
+        0.1 * (index % 7) + (0.05 if index % 3 == 0 else -0.02) for index in range(n)
+    ]
+    return baseline, candidate
+
+
+def test_bootstrap_pinned_reference_values_from_unmodified_main() -> None:
+    """Bit-for-bit pins captured on main @ 6a7f407 before inner-loop changes."""
+    baseline, candidate = _pin_pair(30)
+    result = paired_percentile_bootstrap(baseline, candidate, n_resamples=9999, seed=42)
+    assert result.delta == 0.003333333333333332
+    assert result.ci_low == -0.008333333333333338
+    assert result.ci_high == 0.015000000000000003
+    small_base, small_cand = _pin_pair(20)
+    small = paired_percentile_bootstrap(
+        small_base, small_cand, n_resamples=400, seed=42
+    )
+    assert small.delta == 0.004499999999999999
+    assert small.ci_low == -0.0060000000000000105
+    assert small.ci_high == 0.018500000000000003
+
+
 def test_bootstrap_is_deterministic() -> None:
     baseline = [0.1 * i for i in range(20)]
     candidate = [0.1 * i + (0.4 if i % 3 == 0 else -0.1) for i in range(20)]
@@ -59,6 +83,21 @@ def test_bootstrap_is_deterministic() -> None:
     assert first.seed == 42
     assert other_seed.seed == 7
     assert (first.ci_low, first.ci_high) != (other_seed.ci_low, other_seed.ci_high)
+
+
+def test_percentile_and_bootstrap_reject_invalid_inputs() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        percentile([], 50)
+    with pytest.raises(ValueError, match="q must"):
+        percentile([1.0], -1)
+    with pytest.raises(ValueError, match="equal length"):
+        paired_percentile_bootstrap([1.0], [1.0, 2.0], n_resamples=10)
+    with pytest.raises(ValueError, match="at least one"):
+        paired_percentile_bootstrap([], [], n_resamples=10)
+    with pytest.raises(ValueError, match="n_resamples"):
+        paired_percentile_bootstrap([1.0], [1.0], n_resamples=0)
+    with pytest.raises(ValueError, match="alpha"):
+        paired_percentile_bootstrap([1.0], [1.0], n_resamples=10, alpha=0.0)
 
 
 def test_bootstrap_ties_include_zero() -> None:

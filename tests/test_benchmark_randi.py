@@ -1,0 +1,74 @@
+"""Smoke tests for the stdlib benchmark harness. No holdout plaintext."""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+from pathlib import Path
+
+from tests.qa.support import HMAC_KEY, HOLDOUT_PLAINTEXT, assert_zero_leak
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "benchmark_randi.py"
+STDLIB_OR_PROJECT_PREFIXES = (
+    "argparse",
+    "cProfile",
+    "io",
+    "json",
+    "pstats",
+    "subprocess",
+    "sys",
+    "tempfile",
+    "time",
+    "tracemalloc",
+    "collections",
+    "dataclasses",
+    "multiprocessing",
+    "pathlib",
+    "typing",
+    "examples",
+    "randi",
+)
+
+
+def test_benchmark_script_help_mentions_tracemalloc_caveat() -> None:
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    blob = completed.stdout + completed.stderr
+    assert completed.returncode == 0
+    assert "tracemalloc" in blob.lower()
+    assert "holdout plaintext" in blob.lower()
+    assert_zero_leak(blob)
+    assert HOLDOUT_PLAINTEXT not in blob
+    assert HMAC_KEY not in blob
+
+
+def test_benchmark_script_uses_stdlib_and_project_imports_only() -> None:
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            names.add(node.module.split(".")[0])
+    unexpected = sorted(
+        name
+        for name in names
+        if name not in STDLIB_OR_PROJECT_PREFIXES and not name.startswith("_")
+    )
+    assert unexpected == []
+
+
+def test_benchmark_script_documents_tracemalloc_python_heap_only() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "Python heap allocations only" in text
+    assert "pydantic_core" in text
+    assert "SQLite C heap" in text
+    assert HOLDOUT_PLAINTEXT not in text

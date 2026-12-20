@@ -85,6 +85,11 @@ class StdioMcpClient:
         except (BrokenPipeError, OSError):
             pass
         try:
+            if self._proc.stdout is not None:
+                self._proc.stdout.close()
+        except (BrokenPipeError, OSError):
+            pass
+        try:
             self._proc.wait(timeout=5)
             return
         except subprocess.TimeoutExpired:
@@ -118,7 +123,7 @@ class StdioMcpClient:
             return {"isError": True, "message": text}
         try:
             payload: object = json.loads(text)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             raise McpClientError("invalid tool result") from exc
         if not isinstance(payload, dict):
             raise McpClientError("invalid tool result")
@@ -142,7 +147,7 @@ class StdioMcpClient:
         line = self._read_line()
         try:
             parsed: object = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise McpClientError("invalid json-rpc") from exc
         if not isinstance(parsed, dict):
             raise McpClientError("invalid json-rpc")
@@ -180,8 +185,9 @@ class StdioMcpClient:
             fd = self._stdout.fileno()
         except (OSError, ValueError) as exc:
             raise McpClientError("mcp read failed") from exc
+        search_from = 0
         while True:
-            newline_at = self._buf.find(b"\n")
+            newline_at = self._buf.find(b"\n", search_from)
             if newline_at != -1:
                 if newline_at > self._max_line_bytes:
                     self._buf.clear()
@@ -210,4 +216,5 @@ class StdioMcpClient:
                 raise McpClientError("mcp read failed") from exc
             if chunk == b"":
                 raise McpClientError("mcp closed stdout")
+            search_from = len(self._buf)
             self._buf.extend(chunk)
