@@ -149,7 +149,7 @@ Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `applicat
 
 v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`. M5 adds `BudgetLedger`. M6 is a consumer demo only ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), [ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
-More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md)
+More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md) · [docs/qa.md](docs/qa.md)
 
 ## Unverified (do not treat as facts)
 

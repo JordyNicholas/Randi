@@ -29,7 +29,9 @@ class World:
     returncode: int | None = None
     stdout: str = ""
     stderr: str = ""
-    json_error: str | None = None
+    json_validate_error: str | None = None
+    json_load_error: str | None = None
+    leaky_load_error: str | None = None
 
 
 @pytest.fixture
@@ -41,7 +43,10 @@ def world(tmp_path: Path) -> World:
 def fingerprint_source(world: World) -> None:
     source = world.tmp / "phrases.jsonl"
     source.write_text(
-        json.dumps({"split": "visible", "text": VISIBLE_TEXT}) + "\n",
+        json.dumps({"split": "holdout", "text": HOLDOUT_TEXT})
+        + "\n"
+        + json.dumps({"split": "visible", "text": VISIBLE_TEXT})
+        + "\n",
         encoding="utf-8",
     )
     world.source = source
@@ -78,25 +83,31 @@ def run_fingerprint_cli(world: World, value: str) -> None:
 
 @when(parsers.parse("vault fingerprints JSON is loaded with min_hits {raw}"))
 def load_min_hits_json(world: World, raw: str) -> None:
-    payload = (
+    schema_only = (
         '{"schema_version":1,"shingle_size":5,"min_hits":'
         + raw
         + ',"split_digests":{"holdout":[],"canary":[],"visible":[]}}'
     )
+    leaky = schema_only[:-1] + ',"text":' + json.dumps(HOLDOUT_TEXT) + "}"
     dest = world.tmp / "fps.json"
-    dest.write_text(payload, encoding="utf-8")
+    dest.write_text(schema_only, encoding="utf-8")
+    leaky_path = world.tmp / "fps-leaky.json"
+    leaky_path.write_text(leaky, encoding="utf-8")
     try:
-        VaultFingerprints.model_validate_json(payload)
-    except ValidationError as exc:
-        world.json_error = str(exc)
+        VaultFingerprints.model_validate_json(schema_only)
+        world.json_validate_error = ""
+    except (ValidationError, ContractError, ValueError) as exc:
+        world.json_validate_error = str(exc)
     try:
         VaultFingerprints.load(dest)
-    except ContractError as exc:
-        if world.json_error is None:
-            world.json_error = str(exc)
-        return
-    if world.json_error is None:
-        world.json_error = ""
+        world.json_load_error = ""
+    except (ValidationError, ContractError, ValueError) as exc:
+        world.json_load_error = str(exc)
+    try:
+        VaultFingerprints.load(leaky_path)
+        world.leaky_load_error = ""
+    except (ValidationError, ContractError, ValueError) as exc:
+        world.leaky_load_error = str(exc)
 
 
 @then("the fingerprint command exits 2")
@@ -119,12 +130,19 @@ def cli_no_holdout(world: World) -> None:
 
 @then("fingerprints JSON load fails closed")
 def json_fail_closed(world: World) -> None:
-    assert world.json_error
-    assert "Traceback" not in world.json_error
+    assert world.json_validate_error, "model_validate_json must fail independently"
+    assert world.json_load_error, "VaultFingerprints.load must fail independently"
+    assert "Traceback" not in world.json_validate_error
+    assert "Traceback" not in world.json_load_error
 
 
 @then("the JSON load error contains no holdout plaintext")
 def json_no_holdout(world: World) -> None:
-    assert world.json_error is not None
-    assert HOLDOUT_TEXT not in world.json_error
-    assert KEY not in world.json_error
+    assert world.json_validate_error is not None
+    assert world.json_load_error is not None
+    assert world.leaky_load_error, "leaky document must fail closed"
+    combined = (
+        world.json_validate_error + world.json_load_error + world.leaky_load_error
+    )
+    assert HOLDOUT_TEXT not in combined
+    assert KEY not in combined

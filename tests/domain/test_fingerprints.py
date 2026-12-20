@@ -204,7 +204,7 @@ def _invalid_min_hits_payload(min_hits: object) -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize("min_hits", [0, -1, 33, 1.5, "abc"])
+@pytest.mark.parametrize("min_hits", [0, -1, 33, 1.5, "abc", True, False])
 def test_model_validate_json_rejects_invalid_min_hits(min_hits: object) -> None:
     with pytest.raises(ValidationError):
         VaultFingerprints.model_validate_json(
@@ -212,7 +212,7 @@ def test_model_validate_json_rejects_invalid_min_hits(min_hits: object) -> None:
         )
 
 
-@pytest.mark.parametrize("min_hits", [0, -1, 33, 1.5, "abc"])
+@pytest.mark.parametrize("min_hits", [0, -1, 33, 1.5, "abc", True, False])
 def test_load_rejects_invalid_min_hits(tmp_path: Path, min_hits: object) -> None:
     dest = tmp_path / "fps.json"
     dest.write_text(
@@ -221,6 +221,49 @@ def test_load_rejects_invalid_min_hits(tmp_path: Path, min_hits: object) -> None
     )
     with pytest.raises(ContractError, match="schema"):
         VaultFingerprints.load(dest)
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_boolean_shingle_size_is_rejected(flag: bool) -> None:
+    with pytest.raises(ValidationError):
+        VaultFingerprints.model_validate(
+            {
+                "schema_version": 1,
+                "shingle_size": flag,
+                "min_hits": 1,
+                "split_digests": {"holdout": [], "canary": [], "visible": []},
+            }
+        )
+
+
+_CF_CHARS = (
+    "\u200b",  # ZERO WIDTH SPACE
+    "\u200c",  # ZERO WIDTH NON-JOINER
+    "\u200d",  # ZERO WIDTH JOINER
+    "\ufeff",  # ZERO WIDTH NO-BREAK SPACE / BOM
+    "\u00ad",  # SOFT HYPHEN
+    "\u2060",  # WORD JOINER
+)
+
+
+@pytest.mark.parametrize("cf", _CF_CHARS)
+def test_zero_width_format_chars_cannot_split_or_evade_shingles(cf: str) -> None:
+    clean = HOLDOUT_TEXT
+    injected = cf.join(clean)
+    assert normalize_text(injected) == normalize_text(clean)
+    fps = build_vault_fingerprints((("holdout", clean),), KEY, shingle_size=5)
+    assert matched_splits(fps, KEY, injected) == ("holdout",)
+
+
+def test_cyrillic_homoglyphs_are_out_of_scope_for_nfkc() -> None:
+    """NFKC does not fold Cyrillic U+0430 to Latin a. Documented boundary."""
+    latin = "alpha vault sample token nonce w7k2m9 pylor"
+    cyrillic_a = latin.replace("a", "\u0430")
+    assert "\u0430" in cyrillic_a
+    assert "a" in latin
+    assert normalize_text(latin) != normalize_text(cyrillic_a)
+    fps = build_vault_fingerprints((("holdout", latin),), KEY, shingle_size=5)
+    assert matched_splits(fps, KEY, cyrillic_a) == ()
 
 
 def test_matched_splits_tokenizes_each_text_once(

@@ -61,13 +61,17 @@ Configuration-only files (lockfile, workflow YAML, tool config) are exempt. If y
 Do not claim tests, lint, or types pass without running the commands in the same session and reading the output:
 
 ```bash
-uv run pytest
+uv run pytest --cov=src/randi --cov=examples --cov-branch
 uv run ruff check .
 uv run ruff format --check .
 uv run pyright
 uv run pip-licenses
 uv run python scripts/check_runtime_licenses.py
 ```
+
+Coverage configuration lives in `pyproject.toml` (`[tool.coverage.*]`). CI
+enforces `--cov-fail-under` (see `.github/workflows/ci.yml`). Optional
+mutation testing is documented in [qa.md](qa.md) and is not part of CI.
 
 `scripts/check_runtime_licenses.py` is the Apache-2.0 runtime copyleft gate (GPL/AGPL/LGPL fail). `uv run pip-licenses` lists the whole environment, including dev packages.
 

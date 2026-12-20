@@ -268,6 +268,52 @@ def test_mcp_client_wraps_broken_pipe_on_stdin_flush() -> None:
     assert not isinstance(exc_info.value, BrokenPipeError)
 
 
+def test_mcp_client_close_wraps_timeout_after_kill() -> None:
+    proc = _HangAfterKillProc()
+    client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
+    with pytest.raises(McpClientError, match="did not exit") as exc_info:
+        client.close()
+    assert proc.killed is True
+    assert proc.wait_calls == 2
+    assert not isinstance(exc_info.value, subprocess.TimeoutExpired)
+    assert "Traceback" not in str(exc_info.value)
+
+
+def test_mcp_client_read_wraps_select_oserror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> list[int]:
+        raise OSError("EBADF")
+
+    monkeypatch.setattr("examples.optimizer_demo.mcp_client.select.select", boom)
+    client, stdin, stdout = _client_with_stdout(b"no-newline-yet", max_line_bytes=1024)
+    try:
+        with pytest.raises(McpClientError, match="read failed") as exc_info:
+            _read_one_frame(client)
+        assert not isinstance(exc_info.value, OSError)
+        assert "Traceback" not in str(exc_info.value)
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_client_read_wraps_os_read_oserror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> bytes:
+        raise OSError("EIO")
+
+    monkeypatch.setattr("examples.optimizer_demo.mcp_client.os.read", boom)
+    client, stdin, stdout = _client_with_stdout(b"partial", max_line_bytes=1024)
+    try:
+        with pytest.raises(McpClientError, match="read failed") as exc_info:
+            _read_one_frame(client)
+        assert not isinstance(exc_info.value, OSError)
+    finally:
+        stdin.close()
+        stdout.close()
+
+
 def test_mcp_client_close_handles_broken_pipe() -> None:
     proc = _DummyProc(stdin=_BrokenCloseStdin(), stdout=_DummyStdout())
     client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
@@ -280,6 +326,25 @@ def test_mcp_client_context_manager_close_does_not_leak_broken_pipe() -> None:
     with StdioMcpClient(cast(subprocess.Popen[bytes], proc)):
         pass
     assert proc.wait_calls == 1
+
+
+class _HangAfterKillProc:
+    def __init__(self) -> None:
+        self.stdin = _BrokenCloseStdin()
+        self.stdout = _DummyStdout()
+        self.wait_calls = 0
+        self.killed = False
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        self.wait_calls += 1
+        raise subprocess.TimeoutExpired(cmd="randi-mcp", timeout=5)
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def poll(self) -> int | None:
+        return None
 
 
 class _DummyProc:

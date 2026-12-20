@@ -24,11 +24,14 @@ Frozen Pydantic v2, `extra="forbid"`. No `text`, `case_id`, `input`, or `output`
 Deterministic, stdlib-only. Defaults are synthetic-corpus calibrated ([ADR 0011](../decisions/0011-hmac-shingle-fpr-calibration.md)):
 
 1. Unicode NFKC
-2. Replace boilerplate separator runs (`---`, `***`, `===`, …) with space
-3. Replace non-alphanumeric, non-space characters with space
-4. Lowercase; collapse whitespace
-5. Word n-grams of `shingle_size` (default **5**). If a text has fewer tokens than `shingle_size`, the whole token sequence is one shingle.
-6. A split matches when at least `min_hits` (default **1**) distinct candidate shingles HMAC-hit that split.
+2. Strip Unicode format / zero-width characters (category `Cf`: `U+200B`, `U+200C`, `U+200D`, `U+FEFF`, `U+00AD`, `U+2060`, …) so they cannot split tokens
+3. Replace boilerplate separator runs (`---`, `***`, `===`, …) with space
+4. Replace non-alphanumeric, non-space characters with space
+5. Lowercase; collapse whitespace
+6. Word n-grams of `shingle_size` (default **5**). If a text has fewer tokens than `shingle_size`, the whole token sequence is one shingle.
+7. A split matches when at least `min_hits` (default **1**) distinct candidate shingles HMAC-hit that split.
+
+Cross-script homoglyphs (for example Cyrillic `а` `U+0430` vs Latin `a`) are **out of scope**: NFKC does not fold them, and Randi does not claim to detect that substitution.
 
 Each shingle is `hmac.new(key, shingle_utf8, hashlib.sha256).hexdigest()`. Lookup is set-membership of those hex digests. The HMAC key is never logged, never accepted as a CLI flag value, and never written to fingerprints JSON.
 

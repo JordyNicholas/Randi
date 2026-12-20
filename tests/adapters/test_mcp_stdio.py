@@ -184,6 +184,40 @@ def test_zero_leak_on_errors_and_success(tmp_path: Path) -> None:
     assert "case_id" not in summary
 
 
+def test_deeply_nested_json_does_not_crash_the_server(tmp_path: Path) -> None:
+    server = _server(tmp_path)
+    nested = b"[" * 2000 + b"]" * 2000
+    stdin = BytesIO(nested + b"\n")
+    stdout = BytesIO()
+    server.serve(stdin, stdout)
+    lines = stdout.getvalue().decode("utf-8").splitlines()
+    assert lines
+    response = object_dict(json.loads(lines[0]))
+    error = object_dict(response["error"])
+    assert error["code"] in {PARSE_ERROR, INVALID_REQUEST}
+    blob = stdout.getvalue().decode("utf-8")
+    assert "Traceback" not in blob
+    assert "RecursionError" not in blob
+
+
+def test_json_loads_recursion_error_is_parse_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_loads = json.loads
+
+    def boom(_text: str) -> object:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("randi.adapters.mcp_stdio.json.loads", boom)
+    server = _server(tmp_path)
+    stdin = BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+    stdout = BytesIO()
+    server.serve(stdin, stdout)
+    response = object_dict(original_loads(stdout.getvalue().decode().splitlines()[0]))
+    assert object_dict(response["error"])["code"] == PARSE_ERROR
+    assert "Traceback" not in stdout.getvalue().decode("utf-8")
+
+
 def test_malformed_json_unknown_method_unknown_tool(tmp_path: Path) -> None:
     server = _server(tmp_path)
     stdin = BytesIO()

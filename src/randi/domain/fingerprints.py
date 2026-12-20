@@ -47,6 +47,13 @@ class VaultFingerprints(DomainModel):
         default_factory=lambda: {"holdout": (), "canary": (), "visible": ()}
     )
 
+    @field_validator("min_hits", "shingle_size", mode="before")
+    @classmethod
+    def _reject_boolean_ints(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("must be an integer, not a boolean")
+        return value
+
     @field_validator("split_digests", mode="before")
     @classmethod
     def _coerce_digest_collections(cls, value: object) -> object:
@@ -122,13 +129,26 @@ class VaultFingerprints(DomainModel):
 
 
 def normalize_text(text: str) -> str:
-    """Unicode NFKC, lowercase, strip punctuation/boilerplate, collapse space."""
+    """Unicode NFKC, strip format chars, lowercase, punctuation to space.
+
+    Format / zero-width characters (Unicode category ``Cf``) are removed
+    **before** non-alphanumeric characters are mapped to spaces. Otherwise
+    inserting ``U+200B`` / ``U+200C`` / ``U+200D`` / ``U+FEFF`` / ``U+00AD`` /
+    ``U+2060`` would split tokens and evade HMAC shingle matching.
+
+    Cross-script homoglyphs (for example Cyrillic ``U+0430`` vs Latin ``a``)
+    are **out of scope**: NFKC does not fold them, and this function does
+    not claim to.
+    """
     if "\x00" in text:
         raise ContractError("text contains a null byte")
     normalized = unicodedata.normalize("NFKC", text)
-    normalized = _BOILERPLATE.sub(" ", normalized)
+    stripped = "".join(
+        char for char in normalized if unicodedata.category(char) != "Cf"
+    )
+    stripped = _BOILERPLATE.sub(" ", stripped)
     pieces: list[str] = []
-    for char in normalized:
+    for char in stripped:
         if char.isalnum() or char.isspace():
             pieces.append(char)
         else:
