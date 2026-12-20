@@ -19,6 +19,22 @@ from randi.domain.errors import ContractError
 from randi.domain.evaluator import evaluate
 from randi.domain.models import GateReport, PairedDataset, Policy
 
+# GitHub Actions injects these; tests that assert absence must isolate them.
+_GITHUB_ENV_KEYS = (
+    "GITHUB_SHA",
+    "GITHUB_REPOSITORY",
+    "GITHUB_STEP_SUMMARY",
+    "GITHUB_EVENT_NAME",
+    "GITHUB_EVENT_PATH",
+    "GITHUB_API_URL",
+    "GITHUB_TOKEN",
+)
+
+
+def _isolate_github_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in _GITHUB_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+
 
 def _args(**overrides: object) -> Namespace:
     payload: dict[str, object] = {
@@ -63,7 +79,7 @@ def test_publish_is_noop_without_flags() -> None:
 def test_github_summary_requires_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _isolate_github_env(monkeypatch)
     with pytest.raises(ContractError, match="GITHUB_STEP_SUMMARY"):
         github_reporter_from_args(
             _args(github_summary=True),
@@ -76,7 +92,7 @@ def test_github_summary_requires_env(
 def test_missing_token_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    _isolate_github_env(monkeypatch)
     event = tmp_path / "pr.json"
     event.write_text(
         json.dumps({"pull_request": {"number": 7, "head": {"sha": "a" * 40}}}),
@@ -94,6 +110,7 @@ def test_missing_token_fails_closed(
 def test_head_sha_from_event_and_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     monkeypatch.setenv("GITHUB_REPOSITORY", "org/randi")
     event = tmp_path / "event.json"
@@ -120,6 +137,7 @@ def test_head_sha_from_event_and_env(
 def test_head_sha_from_after_and_dispatch_and_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     monkeypatch.setenv("GITHUB_SHA", "b" * 40)
     after = tmp_path / "push.json"
@@ -157,7 +175,7 @@ def test_head_sha_from_after_and_dispatch_and_env(
 def test_sticky_comment_skipped_without_pr_number(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    _isolate_github_env(monkeypatch)
     event = tmp_path / "push.json"
     event.write_text(json.dumps({"after": "e" * 40}), encoding="utf-8")
     reporter = github_reporter_from_args(
@@ -170,6 +188,7 @@ def test_sticky_comment_skipped_without_pr_number(
 
 
 def test_strict_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("RANDI_STRICT", "true")
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     reporter = github_reporter_from_args(
@@ -184,6 +203,7 @@ def test_strict_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_pr_number_ignores_non_int(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     event = tmp_path / "event.json"
     event.write_text(
@@ -212,6 +232,7 @@ def test_emit_report_writes_trailing_newline(
 def test_event_path_and_api_url_from_env_and_args(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"after": "c" * 40}), encoding="utf-8")
@@ -233,6 +254,10 @@ def test_event_path_and_api_url_from_env_and_args(
 
 
 def test_empty_event_path_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_SHA", "a" * 64)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "org/randi")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     monkeypatch.setenv("GITHUB_EVENT_PATH", "   ")
     reporter = github_reporter_from_args(
@@ -245,6 +270,7 @@ def test_empty_event_path_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_strict_from_args_not_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.delenv("RANDI_STRICT", raising=False)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     reporter = github_reporter_from_args(
@@ -259,6 +285,7 @@ def test_strict_from_args_not_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_head_sha_skips_blank_pull_then_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     event = tmp_path / "event.json"
     event.write_text(
@@ -277,6 +304,7 @@ def test_head_sha_skips_blank_pull_then_after(
 def test_head_sha_from_github_sha_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _isolate_github_env(monkeypatch)
     monkeypatch.setenv("GITHUB_TOKEN", "t" * 8)
     monkeypatch.setenv("GITHUB_SHA", "e" * 40)
     empty = tmp_path / "empty.json"

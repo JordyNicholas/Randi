@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -255,6 +256,22 @@ def test_inherited_allowlist_env_changes_digest_and_cache_miss(
         )
         is None
     )
+
+
+def test_invoke_closes_stdio_without_resource_warnings(tmp_path: Path) -> None:
+    script = write_script(tmp_path, "ok.py", "import sys; sys.stdout.write('ok')\n")
+    runner = SubprocessAppRunner(timeout_seconds=2, max_output_bytes=4096)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        outcome = runner.invoke([sys.executable, str(script)], b"")
+    assert outcome.returncode == 0
+    leaked = [
+        str(item.message)
+        for item in caught
+        if issubclass(item.category, ResourceWarning)
+        and "unclosed file" in str(item.message)
+    ]
+    assert leaked == []
 
 
 def _write_tool(path: Path, body: str) -> None:

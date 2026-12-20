@@ -122,33 +122,41 @@ class SubprocessAppRunner:
             timed_out = False
             remaining = deadline - time.perf_counter()
             try:
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(parts, self._timeout_seconds)
-                proc.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                timed_out = True
+                try:
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(parts, self._timeout_seconds)
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    stop_stdin.set()
+                    _kill_process_group(proc)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=_JOIN_GRACE_SECONDS)
+                else:
+                    stop_stdin.set()
+                    _kill_process_group(proc)
+                stdin_thread.join(timeout=_JOIN_GRACE_SECONDS)
+                stdout_thread.join(timeout=_JOIN_GRACE_SECONDS)
+                stderr_thread.join(timeout=_JOIN_GRACE_SECONDS)
+                pumps_finished = stdout_done.is_set() and stderr_done.is_set()
+                if not pumps_finished:
+                    truncated.set()
+                returncode = proc.returncode
+                return InvocationOutcome(
+                    returncode=returncode,
+                    timed_out=timed_out,
+                    truncated=truncated.is_set(),
+                    stdout=bytes(stdout_buf),
+                    stderr=bytes(stderr_buf),
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                )
+            finally:
                 stop_stdin.set()
-                _kill_process_group(proc)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=_JOIN_GRACE_SECONDS)
-            else:
-                stop_stdin.set()
-                _kill_process_group(proc)
-            stdin_thread.join(timeout=_JOIN_GRACE_SECONDS)
-            stdout_thread.join(timeout=_JOIN_GRACE_SECONDS)
-            stderr_thread.join(timeout=_JOIN_GRACE_SECONDS)
-            pumps_finished = stdout_done.is_set() and stderr_done.is_set()
-            if not pumps_finished:
-                truncated.set()
-            returncode = proc.returncode
-            return InvocationOutcome(
-                returncode=returncode,
-                timed_out=timed_out,
-                truncated=truncated.is_set(),
-                stdout=bytes(stdout_buf),
-                stderr=bytes(stderr_buf),
-                latency_ms=(time.perf_counter() - started) * 1000,
-            )
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is None:
+                        continue
+                    with contextlib.suppress(OSError, ValueError):
+                        stream.close()
 
     def runner_digest(self, argv: Sequence[str]) -> str:
         parts = _require_argv(argv)
