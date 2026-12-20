@@ -31,6 +31,14 @@ def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def test_cli_version_reports_v030() -> None:
+    completed = _run(["--version"])
+    blob = completed.stdout + completed.stderr
+    assert completed.returncode == 0
+    assert "0.3.0" in completed.stdout
+    assert_zero_leak(blob)
+
+
 def test_subcommand_help_exits_zero() -> None:
     for name in SUBCOMMANDS:
         completed = _run([name, "--help"])
@@ -75,7 +83,12 @@ def test_missing_required_args_exit_two_without_traceback() -> None:
 def test_pyproject_runtime_dependency_is_pydantic_only() -> None:
     payload = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = payload["project"]
+    assert project["version"] == "0.3.0"
+    assert project["license"] == "Apache-2.0"
+    assert project["requires-python"] == ">=3.13"
     assert project["dependencies"] == ["pydantic>=2.0"]
+    assert "Development Status :: 3 - Alpha" in project["classifiers"]
+    assert "Development Status :: 2 - Pre-Alpha" not in project["classifiers"]
     assert "hypothesis" not in project["dependencies"]
     assert "pytest-cov" not in project["dependencies"]
     dev = payload["dependency-groups"]["dev"]
@@ -104,9 +117,8 @@ def test_wheel_and_sdist_runtime_requires_pydantic_only(tmp_path: Path) -> None:
     assert wheels, "wheel was not built"
     assert sdists, "sdist was not built"
     with zipfile.ZipFile(wheels[0]) as archive:
-        metadata_name = next(
-            name for name in archive.namelist() if name.endswith("METADATA")
-        )
+        names = archive.namelist()
+        metadata_name = next(name for name in names if name.endswith("METADATA"))
         metadata = archive.read(metadata_name).decode("utf-8")
     requires = [
         line.split(":", 1)[1].strip()
@@ -115,6 +127,9 @@ def test_wheel_and_sdist_runtime_requires_pydantic_only(tmp_path: Path) -> None:
     ]
     runtime = [item for item in requires if "extra ==" not in item]
     assert runtime == ["pydantic>=2.0"], runtime
+    assert "Version: 0.3.0" in metadata
+    assert not any("hypothesis" in item for item in runtime)
+    assert any(name.endswith("LICENSE") for name in names), names
     with tarfile.open(sdists[0], "r:gz") as archive:
         member = next(
             item

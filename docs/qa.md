@@ -30,7 +30,7 @@ live in [performance.md](performance.md).
 | `tests/qa/test_stateful.py` | `RuleBasedStateMachine` for SQLite budget, holdout vault, Ladder `r_best`, MCP sessions |
 | `tests/qa/test_stress_and_failures.py` | Multi-process SQLite, crash/corruption, MCP client failure modes |
 | `tests/qa/test_adversarial_and_fuzz.py` | Contamination bypasses, zero-leak CLI audit, JSON-RPC fuzz, size caps |
-| `tests/qa/test_cli_and_packaging.py` | Subprocess `--help` / usage errors, wheel/sdist `Requires-Dist` |
+| `tests/qa/test_cli_and_packaging.py` | Subprocess `--help` / `--version`, usage errors, wheel/sdist `Version` and `Requires-Dist` |
 
 BDD features under `tests/features/` cover the operator lifecycle, persistent
 MCP budget, and `randi run --max-queries` exhaustion.

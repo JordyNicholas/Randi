@@ -26,6 +26,7 @@ def test_cli_version_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     assert randi.__version__ in captured.out
+    assert "0.3.0" in captured.out
 
 
 def test_module_entrypoint_help() -> None:
@@ -48,6 +49,7 @@ def test_module_entrypoint_version() -> None:
     )
     assert result.returncode == 0
     assert randi.__version__ in result.stdout
+    assert "0.3.0" in result.stdout
 
 
 def test_console_script_help() -> None:
@@ -70,3 +72,4 @@ def test_console_script_version() -> None:
     )
     assert result.returncode == 0
     assert randi.__version__ in result.stdout
+    assert "0.3.0" in result.stdout

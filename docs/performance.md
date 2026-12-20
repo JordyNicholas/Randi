@@ -54,14 +54,14 @@ across hosts; use the before/after table on one machine.
 | MCP `_read_line` `search_from` (P7) | Baseline large-frame scan restarted `find` at 0 after every chunk | $O(N)$ vs $O(N^2 / C)$ |
 | `VaultFingerprints.digest_set` cache (P8) | Repeated `matched_splits` rebuilt `frozenset` per call | $O(1)$ amortized vs $O(\|D\|)$ |
 | `hmac.HMAC.copy()` in `unique_shingle_digests` (P8) | HMAC-SHA256 dominated fingerprint CPU | Same $O(S)$ hashes; cheaper key setup |
-
-The `unique_shingle_digests` rows time `unique_shingle_digests(...)` (the
-`hmac.HMAC.copy()` path), not a loop over `hmac_shingle_digest`. `--quick`
-runs use one timed repeat and are not published.
 | ASCII fast path in `normalize_text` (P8) | Synthetic ASCII tokens skipped NFKC + invisible scan | Same $O(N)$; fewer Unicode passes |
 | WAL pragma once (P9) | `PRAGMA journal_mode=WAL` on every open contended under load | Configure WAL iff not already WAL |
 | Bootstrap inner loop | `cProfile` hotspot was `Random.randrange` | Precomputed per-case deltas; local `randrange`; **bit-identical** for fixed seeds |
 | Calibration digest cache per `k` | HMAC work was repeated across the `min_hits` grid | Unique digests computed once per $k$ |
+
+The `unique_shingle_digests` rows time `unique_shingle_digests(...)` (the
+`hmac.HMAC.copy()` path), not a loop over `hmac_shingle_digest`. `--quick`
+runs use one timed repeat and are not published.
 
 Optimizations that did **not** preserve bit-identical bootstrap output were
 rejected. Pinned references from unmodified `main`:
@@ -74,10 +74,26 @@ rejected. Pinned references from unmodified `main`:
 Shingle calibration defaults are unchanged: **`k=5`, `min_hits=1`**, FPR
 **`0/64`**, TPR **`96/96`**.
 
-## Before / after (same host, CPython 3.13.18)
+## Before / after (historical `6a7f407`, CPython 3.13.18)
 
-Wall seconds are median `perf_counter`. Delta is after − before (negative is
-faster).
+This table is the **PR #11 same-host comparison** captured on unmodified
+`main` at
+`6a7f407425521198cce3c92563eb86dbc78e5f52245274933d5f53ba1dfbe354`
+**before** the warmup + `repeats >= 5` harness (PR #12). Each cell is a
+**single-sample / median-of-few-repeats** wall time from that older
+harness — not a min/median/max spread from the current protocol. It is a
+historical snapshot; the numbers were **not** re-measured under the
+current method and must not be mixed with `--quick` or warmup/spread
+runs.
+
+Current published methodology (see Reproduction): one untimed warmup per
+suite, then `repeats >= 5` timed `perf_counter` samples for fast/medium
+suites (slow suites stay at one timed repeat). The harness reports
+median, min, and max of the timed samples. `--quick` is one timed repeat
+and is not published.
+
+Wall seconds below are that historical median/`perf_counter` value. Delta
+is after − before (negative is faster).
 
 | Suite | Scale | Before (s) | After (s) | Δ (s) |
 |---|---|---:|---:|---:|

@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. **v0.3 (M5–M6) is complete.** M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`.
+Alpha **v0.3.0**. **M5–M6 is complete.** M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
 uv sync --locked
@@ -88,7 +88,7 @@ Fail-closed fork policy (SEC-01). Exit `0` only when holdout execution is allowe
 uv run randi check-github-event --event-path "$GITHUB_EVENT_PATH" --event-name "$GITHUB_EVENT_NAME"
 ```
 
-The composite Action at `action.yml` installs Randi, runs this guard, invokes `compare` or `run`, and maps CLI exit `10` to a non-blocking `::warning::` by default (`randi github-exit`). Example workflows: [examples/workflows/](examples/workflows/).
+The composite Action at [`action.yml`](action.yml) installs Randi, runs this guard, invokes `compare` or `run`, and maps CLI exit `10` to a non-blocking `::warning::` by default (`randi github-exit`). Example workflows: [examples/workflows/](examples/workflows/).
 
 ### `randi fingerprint`
 
@@ -139,7 +139,7 @@ uv run python examples/optimizer_demo/run_demo.py --trajectory overfit --tmp /tm
 |---|---|
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
 | **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4 (this tree):** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
-| **v0.3** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6 (this tree):** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
+| **v0.3.0** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6 (this tree):** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 
@@ -149,7 +149,7 @@ Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `applicat
 
 v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`. M5 adds `BudgetLedger`. M6 is a consumer demo only ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), [ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
-More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md) · [docs/qa.md](docs/qa.md)
+More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md) · [docs/qa.md](docs/qa.md) · [docs/performance.md](docs/performance.md) · [CHANGELOG.md](CHANGELOG.md)
 
 ## Unverified (do not treat as facts)
 
@@ -157,7 +157,7 @@ These items were **not** verified in the design review. They must be validated i
 
 1. GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4**. Actions *job* exit codes are a separate control ([ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md)).
 2. HMAC shingle false-positive rate on standard phrases — **empirically calibrated on a labeled synthetic corpus** ([ADR 0011](docs/decisions/0011-hmac-shingle-fpr-calibration.md)); not a universal production-corpus guarantee.
-3. PyPI package name claim for `randi` (**before the v0.1 release**).
+3. PyPI package name claim for `randi` (**before the first PyPI publish**).
 
 ## License
 

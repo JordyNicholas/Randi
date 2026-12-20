@@ -173,6 +173,7 @@ def test_truncated_wal_fails_closed_or_reopens_consistently(tmp_path: Path) -> N
             ).snapshot()
         except ContractError:
             return
+        assert _integrity_check(path) == "ok"
         assert snap.remaining + snap.consumed == 3
         assert 0 <= snap.remaining <= 3
         assert 0 <= snap.consumed <= 3
@@ -237,27 +238,35 @@ def _busy_snapshots(db: str, max_budget: int, ready_path: str) -> None:
 
 
 def _busy_writes(db: str, max_budget: int, ready_path: str) -> None:
+    path = Path(db)
     ledger = SqliteBudgetLedger(
-        Path(db),
+        path,
         max_budget=max_budget,
         mechanism=MechanismKind.THRESHOLDOUT,
     )
     params = ThresholdoutParams(threshold=0.0, sigma=0.0)
     noise = SeededNoise(seed=1)
-    signaled = False
-    while True:
-        with contextlib.suppress(QueryBudgetExceeded):
-            submit_adaptive_query(
-                ledger=ledger,
-                visible_score=0.99,
-                holdout_score=0.01,
-                thresholdout=params,
-                ladder=None,
-                noise=noise,
-            )
-        if not signaled:
-            Path(ready_path).write_text("ready", encoding="utf-8")
-            signaled = True
+    submit_adaptive_query(
+        ledger=ledger,
+        visible_score=0.99,
+        holdout_score=0.01,
+        thresholdout=params,
+        ladder=None,
+        noise=noise,
+    )
+    # Hold an uncommitted WRITE so SIGKILL can land inside a transaction,
+    # not only after a completed commit. The first query above is committed
+    # so recovery can assert consumed >= 1.
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE budget_state SET consumed = consumed WHERE id = 1")
+        Path(ready_path).write_text("ready", encoding="utf-8")
+        while True:
+            time.sleep(0.05)
+    finally:
+        conn.close()
 
 
 def test_sigkill_worker_then_reopen_budget_is_consistent(tmp_path: Path) -> None:
@@ -312,7 +321,11 @@ def test_sigkill_during_active_write_then_reopen_budget_is_consistent(
     snap = SqliteBudgetLedger(
         db, max_budget=budget, mechanism=MechanismKind.THRESHOLDOUT
     ).snapshot()
+    assert _integrity_check(db) == "ok"
     assert snap.remaining + snap.consumed == budget
+    assert snap.consumed >= 1
+    assert snap.remaining == budget - snap.consumed
+    assert snap.max_budget == budget
     assert 0 <= snap.remaining <= budget
     assert 0 <= snap.consumed <= budget
 
@@ -609,6 +622,16 @@ def test_mcp_client_nested_json_is_content_free() -> None:
 
 def json_line(payload: dict[str, object]) -> bytes:
     return (json.dumps(payload, ensure_ascii=True) + "\n").encode("utf-8")
+
+
+def _integrity_check(path: Path) -> str:
+    conn = sqlite3.connect(path, timeout=30)
+    try:
+        row = conn.execute("PRAGMA integrity_check").fetchone()
+    finally:
+        conn.close()
+    assert row is not None
+    return str(row[0])
 
 
 def _reap(procs: list[Process]) -> None:

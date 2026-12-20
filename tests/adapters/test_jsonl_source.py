@@ -39,6 +39,66 @@ def test_rejects_variant_mismatch(tmp_path: Path) -> None:
         JsonlSource(path, variant="candidate").load()
 
 
+def test_non_object_jsonl_error_is_content_free(tmp_path: Path) -> None:
+    sentinel = "SEALED_HOLDOUT_JSONL_SENTINEL_9afa"
+    path = tmp_path / f"{sentinel}.jsonl"
+    path.write_text(json.dumps([sentinel]) + "\n", encoding="utf-8")
+    with pytest.raises(ContractError) as exc_info:
+        JsonlSource(path, variant="baseline").load()
+    message = str(exc_info.value)
+    assert sentinel not in message
+    assert str(path) not in message
+    assert path.name not in message
+    assert "line 1" in message
+    assert "object" in message.lower()
+    assert "Traceback" not in message
+
+
+def test_variant_mismatch_jsonl_error_is_content_free(tmp_path: Path) -> None:
+    sentinel = "SEALED_HOLDOUT_JSONL_SENTINEL_9afa"
+    path = tmp_path / f"{sentinel}.jsonl"
+    payload = case_result(case_id="alpha", variant="baseline").model_dump(mode="json")
+    payload["variant"] = sentinel
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    with pytest.raises(ContractError) as exc_info:
+        JsonlSource(path, variant="candidate").load()
+    message = str(exc_info.value)
+    assert sentinel not in message
+    assert str(path) not in message
+    assert path.name not in message
+    assert f"{sentinel!r}" not in message
+    assert "line 1" in message
+    assert "variant" in message.lower()
+    assert "Traceback" not in message
+
+
+def test_invalid_schema_jsonl_error_is_content_free(tmp_path: Path) -> None:
+    sentinel = "SEALED_HOLDOUT_JSONL_SENTINEL_9afa"
+    path = tmp_path / f"{sentinel}.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "case_id": sentinel,
+                "split": "holdout",
+                "variant": "baseline",
+                "output": sentinel,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError) as exc_info:
+        JsonlSource(path, variant="baseline").load()
+    message = str(exc_info.value)
+    assert sentinel not in message
+    assert str(path) not in message
+    assert path.name not in message
+    assert "line 1" in message
+    assert "schema" in message.lower()
+    assert "validation error" not in message.lower()
+    assert "Traceback" not in message
+
+
 def test_malformed_jsonl_error_is_content_free(tmp_path: Path) -> None:
     sentinel = "SEALED_HOLDOUT_JSONL_SENTINEL_9afa"
     path = tmp_path / "leaky.jsonl"
