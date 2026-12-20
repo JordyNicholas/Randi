@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
+from typing import IO, cast
 
 import pytest
 from examples.optimizer_demo.build_demo import HOLDOUT_PHRASE
@@ -164,6 +165,23 @@ def test_start_mcp_does_not_pipe_stderr(
     assert captured["shell"] is False
 
 
+def test_start_mcp_rejects_piped_stderr(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="PIPE"):
+        start_mcp(
+            budget_db=tmp_path / "budget.sqlite",
+            holdout_score=1.0,
+            max_budget=1,
+            stderr=subprocess.PIPE,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="STDOUT"):
+        start_mcp(
+            budget_db=tmp_path / "budget.sqlite",
+            holdout_score=1.0,
+            max_budget=1,
+            stderr=subprocess.STDOUT,  # type: ignore[arg-type]
+        )
+
+
 def test_mcp_client_times_out_on_hung_server() -> None:
     proc = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(30)"],
@@ -193,3 +211,147 @@ def test_corrupt_budget_db_exits_with_structured_error(
     assert HOLDOUT_PHRASE not in captured.out
     assert "Traceback" not in captured.err
     assert "Traceback" not in captured.out
+
+
+def test_mcp_client_rejects_oversized_single_chunk_frame() -> None:
+    payload = b"x" * 64
+    client, stdin, stdout = _client_with_stdout(payload, max_line_bytes=16)
+    try:
+        with pytest.raises(McpClientError, match="frame") as exc_info:
+            _read_one_frame(client)
+        message = str(exc_info.value)
+        assert payload.decode("ascii") not in message
+        assert "xxxx" not in message
+        assert "Traceback" not in message
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_client_rejects_oversized_multi_chunk_frame_without_newline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("examples.optimizer_demo.mcp_client._READ_CHUNK", 8)
+    payload = b"y" * 24
+    client, stdin, stdout = _client_with_stdout(payload, max_line_bytes=12)
+    try:
+        with pytest.raises(McpClientError, match="frame") as exc_info:
+            _read_one_frame(client)
+        message = str(exc_info.value)
+        assert payload.decode("ascii") not in message
+        assert "yyyy" not in message
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_client_wraps_broken_pipe_on_stdin_write() -> None:
+    proc = cast(
+        subprocess.Popen[bytes],
+        _DummyProc(stdin=_BrokenWriteStdin(), stdout=_DummyStdout()),
+    )
+    client = StdioMcpClient(proc)
+    with pytest.raises(McpClientError, match="stdin") as exc_info:
+        client.initialize()
+    assert not isinstance(exc_info.value, BrokenPipeError)
+    assert "Traceback" not in str(exc_info.value)
+
+
+def test_mcp_client_wraps_broken_pipe_on_stdin_flush() -> None:
+    proc = cast(
+        subprocess.Popen[bytes],
+        _DummyProc(stdin=_BrokenFlushStdin(), stdout=_DummyStdout()),
+    )
+    client = StdioMcpClient(proc)
+    with pytest.raises(McpClientError, match="stdin") as exc_info:
+        client.initialize()
+    assert not isinstance(exc_info.value, BrokenPipeError)
+
+
+def test_mcp_client_close_handles_broken_pipe() -> None:
+    proc = _DummyProc(stdin=_BrokenCloseStdin(), stdout=_DummyStdout())
+    client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
+    client.close()
+    assert proc.wait_calls == 1
+
+
+def test_mcp_client_context_manager_close_does_not_leak_broken_pipe() -> None:
+    proc = _DummyProc(stdin=_BrokenCloseStdin(), stdout=_DummyStdout())
+    with StdioMcpClient(cast(subprocess.Popen[bytes], proc)):
+        pass
+    assert proc.wait_calls == 1
+
+
+class _DummyProc:
+    def __init__(self, *, stdin: object, stdout: object) -> None:
+        self.stdin = stdin
+        self.stdout = stdout
+        self.wait_calls = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.wait_calls += 1
+        return 0
+
+    def kill(self) -> None:
+        return None
+
+    def poll(self) -> int | None:
+        return 0
+
+
+class _DummyStdout:
+    def fileno(self) -> int:
+        return -1
+
+
+class _BrokenWriteStdin:
+    def write(self, _data: bytes) -> int:
+        raise BrokenPipeError
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class _BrokenFlushStdin:
+    def write(self, data: bytes) -> int:
+        return len(data)
+
+    def flush(self) -> None:
+        raise BrokenPipeError
+
+    def close(self) -> None:
+        return None
+
+
+class _BrokenCloseStdin:
+    def write(self, data: bytes) -> int:
+        return len(data)
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:
+        raise BrokenPipeError
+
+
+def _client_with_stdout(
+    payload: bytes, *, max_line_bytes: int
+) -> tuple[StdioMcpClient, IO[bytes], IO[bytes]]:
+    stdin_r, stdin_w = os.pipe()
+    stdout_r, stdout_w = os.pipe()
+    written = os.write(stdout_w, payload)
+    assert written == len(payload)
+    os.close(stdout_w)
+    os.close(stdin_r)
+    stdin = os.fdopen(stdin_w, "wb", buffering=0)
+    stdout = os.fdopen(stdout_r, "rb", buffering=0)
+    proc = cast(subprocess.Popen[bytes], _DummyProc(stdin=stdin, stdout=stdout))
+    client = StdioMcpClient(proc, timeout_seconds=1.0, max_line_bytes=max_line_bytes)
+    return client, stdin, stdout
+
+
+def _read_one_frame(client: StdioMcpClient) -> bytes:
+    return client._read_line()  # type: ignore[reportPrivateUsage]

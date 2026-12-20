@@ -236,19 +236,10 @@ def count_matching_shingles(
     Returns a count only. Does not return shingles, digests, or case text.
     """
     require_hmac_key(key)
-    known = fingerprints.digest_set(split)
-    if not known:
-        return 0
-    hits = 0
-    seen: set[str] = set()
-    for shingle in iter_shingles(text, fingerprints.shingle_size):
-        digest = hmac_shingle_digest(key, shingle)
-        if digest in seen:
-            continue
-        seen.add(digest)
-        if digest_in_set(digest, known):
-            hits += 1
-    return hits
+    shingles = iter_shingles(text, fingerprints.shingle_size)
+    return _hits_against_split(
+        fingerprints, _unique_shingle_digests(key, shingles), split
+    )
 
 
 def matched_splits(
@@ -257,18 +248,47 @@ def matched_splits(
     """Return splits whose fingerprints meet ``min_hits`` on ``text``.
 
     Does not return the matching shingles, digests, or any case identifiers.
+    Tokenizes and shingles ``text`` once; split checks reuse those shingles.
     """
     require_hmac_key(key)
     shingles = iter_shingles(text, fingerprints.shingle_size)
     if not shingles:
         return ()
+    unique_digests = _unique_shingle_digests(key, shingles)
     hits: list[Split] = []
     for split in _SPLITS:
-        if count_matching_shingles(fingerprints, key, text, split) >= (
+        if _hits_against_split(fingerprints, unique_digests, split) >= (
             fingerprints.min_hits
         ):
             hits.append(split)
     return tuple(hits)
+
+
+def _unique_shingle_digests(key: bytes, shingles: Sequence[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for shingle in shingles:
+        digest = hmac_shingle_digest(key, shingle)
+        if digest in seen:
+            continue
+        seen.add(digest)
+        ordered.append(digest)
+    return tuple(ordered)
+
+
+def _hits_against_split(
+    fingerprints: VaultFingerprints,
+    unique_digests: Sequence[str],
+    split: Split,
+) -> int:
+    known = fingerprints.digest_set(split)
+    if not known:
+        return 0
+    hits = 0
+    for digest in unique_digests:
+        if digest_in_set(digest, known):
+            hits += 1
+    return hits
 
 
 def _normalize_digest(entry: object) -> str:

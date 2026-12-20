@@ -35,13 +35,15 @@ def start_mcp(
     mechanism: str = "thresholdout",
     threshold: float = 0.05,
     sigma: float = 0.0,
-    stderr: int | IO[bytes] = subprocess.DEVNULL,
+    stderr: IO[bytes] | None = None,
 ) -> subprocess.Popen[bytes]:
     """Operator helper: bind holdout on argv. The search loop never sees this.
 
-    stderr is never ``PIPE``. An undrained stderr pipe can deadlock the child
-    once the OS buffer fills. Callers pass ``DEVNULL`` or a file.
+    stderr is never ``PIPE`` or ``STDOUT``. Pass a binary file, or ``None``
+    (the default) to use ``DEVNULL``. An undrained stderr pipe can deadlock
+    the child once the OS buffer fills.
     """
+    stderr_dest = _stderr_for_child(stderr)
     argv: list[str] = [
         sys.executable,
         "-m",
@@ -68,7 +70,7 @@ def start_mcp(
         argv,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=stderr,
+        stderr=stderr_dest,
         shell=False,
     )
 
@@ -206,6 +208,17 @@ def main(argv: list[str] | None = None) -> int:
     if decision == "INCONCLUSIVE":
         return 10
     return 20
+
+
+def _stderr_for_child(stderr: object) -> int | IO[bytes]:
+    if stderr == subprocess.PIPE or stderr == subprocess.STDOUT:
+        raise ValueError(
+            "mcp child stderr must not be PIPE or STDOUT; "
+            "pass a file or None for DEVNULL"
+        )
+    if stderr is None:
+        return subprocess.DEVNULL
+    return cast(IO[bytes], stderr)
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:

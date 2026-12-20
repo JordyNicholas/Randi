@@ -1,4 +1,9 @@
-"""Line-delimited JSON-RPC 2.0 client for `randi mcp` (stdio, shell=False)."""
+"""Line-delimited JSON-RPC 2.0 client for `randi mcp` (stdio, shell=False).
+
+Readiness waits use ``select.select`` on the child's stdout pipe. That is
+POSIX-only: Windows ``select`` accepts sockets, not anonymous pipes. This
+demo client targets Unix (Linux / macOS).
+"""
 
 from __future__ import annotations
 
@@ -9,9 +14,12 @@ import select
 import subprocess
 import time
 from collections.abc import Mapping
-from typing import cast
+from typing import Self, cast
 
 DEFAULT_READ_TIMEOUT_SECONDS = 5.0
+# Receive cap for one JSON-RPC line. Independent of the server stdin cap
+# (`MAX_JSONRPC_LINE_BYTES` = 65536) so `_buf` cannot grow without bound.
+MAX_MCP_FRAME_BYTES = 1024 * 1024
 _READ_CHUNK = 4096
 
 
@@ -27,17 +35,27 @@ class StdioMcpClient:
         proc: subprocess.Popen[bytes],
         *,
         timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS,
+        max_line_bytes: int = MAX_MCP_FRAME_BYTES,
     ) -> None:
         if proc.stdin is None or proc.stdout is None:
             raise McpClientError("mcp pipes missing")
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise McpClientError("invalid timeout")
+        if max_line_bytes <= 0:
+            raise McpClientError("invalid max frame size")
         self._proc = proc
         self._stdin = proc.stdin
         self._stdout = proc.stdout
         self._timeout_seconds = timeout_seconds
+        self._max_line_bytes = max_line_bytes
         self._buf = bytearray()
         self._next_id = 1
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def initialize(self) -> dict[str, object]:
         result = self._request(
@@ -58,9 +76,18 @@ class StdioMcpClient:
         return self._tool("adaptive_query", {"visible_score": visible_score})
 
     def close(self) -> None:
-        if self._proc.stdin is not None:
-            self._proc.stdin.close()
-        self._proc.wait(timeout=5)
+        try:
+            if self._proc.stdin is not None:
+                self._proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+        try:
+            self._proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            self._proc.wait(timeout=5)
+        except OSError:
+            pass
 
     def _tool(self, name: str, arguments: Mapping[str, object]) -> dict[str, object]:
         result = self._request(
@@ -102,8 +129,7 @@ class StdioMcpClient:
         }
         if params is not None:
             message["params"] = dict(params)
-        self._stdin.write((json.dumps(message, ensure_ascii=True) + "\n").encode())
-        self._stdin.flush()
+        self._write_stdin(message)
         line = self._read_line()
         try:
             parsed: object = json.loads(line.decode("utf-8"))
@@ -121,28 +147,45 @@ class StdioMcpClient:
 
     def _notify(self, method: str) -> None:
         message = {"jsonrpc": "2.0", "method": method}
-        self._stdin.write((json.dumps(message, ensure_ascii=True) + "\n").encode())
-        self._stdin.flush()
+        self._write_stdin(message)
+
+    def _write_stdin(self, message: Mapping[str, object]) -> None:
+        payload = (json.dumps(dict(message), ensure_ascii=True) + "\n").encode()
+        try:
+            self._stdin.write(payload)
+            self._stdin.flush()
+        except (BrokenPipeError, OSError) as exc:
+            raise McpClientError("mcp stdin closed") from exc
 
     def _read_line(self) -> bytes:
-        """Read one newline-delimited frame with a bounded wait.
+        """Read one newline-delimited frame with a bounded wait and size cap.
 
-        Uses ``select`` + ``os.read`` so a hung server cannot block forever, and
-        so ``readline`` is never mixed with readiness checks.
+        Uses ``select.select`` + ``os.read`` so a hung server cannot block
+        forever, and so ``readline`` is never mixed with readiness checks.
+
+        ``select.select`` on anonymous pipes is POSIX-only. Windows ``select``
+        supports sockets, not pipe file descriptors; this client is Unix-only.
         """
         deadline = time.monotonic() + self._timeout_seconds
         fd = self._stdout.fileno()
         while True:
             newline_at = self._buf.find(b"\n")
             if newline_at != -1:
+                if newline_at > self._max_line_bytes:
+                    self._buf.clear()
+                    raise McpClientError("mcp frame too large")
                 line = bytes(self._buf[:newline_at])
                 del self._buf[: newline_at + 1]
                 if line.endswith(b"\r"):
                     line = line[:-1]
                 return line
+            if len(self._buf) > self._max_line_bytes:
+                self._buf.clear()
+                raise McpClientError("mcp frame too large")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise McpClientError("mcp read timeout")
+            # POSIX pipes only; Windows select() does not accept pipe fds.
             ready, _, _ = select.select([fd], [], [], remaining)
             if not ready:
                 raise McpClientError("mcp read timeout")
