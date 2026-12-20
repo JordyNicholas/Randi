@@ -250,3 +250,64 @@ def test_nan_visible_score_rejected(tmp_path: Path) -> None:
         ],
     )
     assert object_dict(responses[1]["error"])["code"] == INVALID_PARAMS
+
+
+def test_boolean_and_string_visible_score_rejected(tmp_path: Path) -> None:
+    server = _server(tmp_path)
+    responses = exchange_mcp(
+        server,
+        [
+            initialize_request(),
+            tool_call(2, "adaptive_query", {"visible_score": True}),
+            tool_call(3, "adaptive_query", {"visible_score": "0.5"}),
+        ],
+    )
+    assert object_dict(responses[1]["error"])["code"] == INVALID_PARAMS
+    assert object_dict(responses[2]["error"])["code"] == INVALID_PARAMS
+
+
+def test_non_spec_jsonrpc_id_is_invalid_request(tmp_path: Path) -> None:
+    server = _server(tmp_path)
+    responses = exchange_mcp(
+        server,
+        [
+            {"jsonrpc": "2.0", "id": {"nested": True}, "method": "ping"},
+            {"jsonrpc": "2.0", "id": True, "method": "ping"},
+            {"jsonrpc": "2.0", "id": ["x"], "method": "ping"},
+        ],
+    )
+    assert len(responses) == 3
+    for item in responses:
+        error = object_dict(item["error"])
+        assert error["code"] == INVALID_REQUEST
+        assert item["id"] is None
+
+
+def test_oversized_line_without_newline_is_parse_error(tmp_path: Path) -> None:
+    server = _server(tmp_path)
+    stdin = BytesIO()
+    stdin.write(b"{" + b"a" * (MAX_JSONRPC_LINE_BYTES + 10_000))
+    stdin.seek(0)
+    stdout = BytesIO()
+    server.serve(stdin, stdout)
+    response = object_dict(json.loads(stdout.getvalue().decode().splitlines()[0]))
+    assert object_dict(response["error"])["code"] == PARSE_ERROR
+    assert len(stdout.getvalue()) < 10_000
+
+
+def test_budget_zero_rejects_exact_match_visible_score(tmp_path: Path) -> None:
+    server = _server(tmp_path, holdout_score=0.50, threshold=0.05, max_budget=1)
+    responses = exchange_mcp(
+        server,
+        [
+            initialize_request(),
+            tool_call(2, "adaptive_query", {"visible_score": 0.90}),
+            tool_call(3, "adaptive_query", {"visible_score": 0.50}),
+        ],
+    )
+    first = tool_payload(responses[1])
+    assert first["kind"] == "noised_holdout"
+    result = object_dict(responses[2]["result"])
+    assert result["isError"] is True
+    content = object_list(result["content"])
+    assert object_dict(content[0])["text"] == "budget exhausted"

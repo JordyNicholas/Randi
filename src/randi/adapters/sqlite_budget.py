@@ -31,9 +31,16 @@ CREATE TABLE IF NOT EXISTS budget_state (
     last_kind TEXT,
     last_released_score REAL,
     last_improved INTEGER,
+    threshold_gamma REAL,
     schema_version INTEGER NOT NULL,
     CHECK (remaining + consumed = max_budget)
-);
+)
+"""
+
+_SELECT_SQL = """
+SELECT remaining, consumed, max_budget, r_best, mechanism,
+       last_kind, last_released_score, last_improved, threshold_gamma
+FROM budget_state WHERE id = 1
 """
 
 
@@ -45,7 +52,7 @@ class SqliteBudgetLedger:
         max_budget: int,
         mechanism: MechanismKind,
     ) -> None:
-        if max_budget < 1:
+        if isinstance(max_budget, bool) or max_budget < 1:
             raise ContractError("max_budget must be >= 1")
         self._path = validate_fs_path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,13 +63,7 @@ class SqliteBudgetLedger:
     def snapshot(self) -> BudgetSnapshot:
         with open_sqlite(self._path, what="budget") as conn:
             try:
-                row = conn.execute(
-                    """
-                    SELECT remaining, consumed, max_budget, r_best, mechanism,
-                           last_kind, last_released_score, last_improved
-                    FROM budget_state WHERE id = 1
-                    """
-                ).fetchone()
+                row = conn.execute(_SELECT_SQL).fetchone()
             except sqlite3.Error as exc:
                 raise ContractError("cannot read budget") from exc
         return self._row_to_snapshot(row)
@@ -74,19 +75,9 @@ class SqliteBudgetLedger:
         with open_sqlite(self._path, what="budget") as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute(
-                    """
-                    SELECT remaining, consumed, max_budget, r_best, mechanism,
-                           last_kind, last_released_score, last_improved
-                    FROM budget_state WHERE id = 1
-                    """
-                ).fetchone()
+                row = conn.execute(_SELECT_SQL).fetchone()
                 state = self._row_to_snapshot(row)
-                try:
-                    decision = decide(state)
-                except QueryBudgetExceeded:
-                    conn.rollback()
-                    raise
+                decision = decide(state)
                 self._assert_monotonic(state, decision)
                 improved_int: int | None
                 if decision.improved is None:
@@ -101,7 +92,8 @@ class SqliteBudgetLedger:
                         r_best = ?,
                         last_kind = ?,
                         last_released_score = ?,
-                        last_improved = ?
+                        last_improved = ?,
+                        threshold_gamma = ?
                     WHERE id = 1
                     """,
                     (
@@ -111,41 +103,44 @@ class SqliteBudgetLedger:
                         decision.kind.value,
                         decision.released_score,
                         improved_int,
+                        decision.next_threshold_gamma,
                     ),
                 )
                 conn.commit()
                 return decision
             except QueryBudgetExceeded:
+                _rollback(conn)
                 raise
             except ContractError:
+                _rollback(conn)
                 raise
             except sqlite3.Error as exc:
+                _rollback(conn)
                 raise ContractError("cannot update budget") from exc
+            except Exception:
+                _rollback(conn)
+                raise
 
     def _init_state(self) -> None:
         with open_sqlite(self._path, what="budget") as conn:
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 version_row = conn.execute("PRAGMA user_version").fetchone()
                 if version_row is None:
                     raise ContractError("budget schema mismatch")
                 user_version = int(version_row[0])
                 if user_version not in (0, BUDGET_SCHEMA_VERSION):
                     raise ContractError("budget schema mismatch")
-                conn.executescript(_CREATE_SQL)
-                existing = conn.execute(
-                    """
-                    SELECT remaining, consumed, max_budget, mechanism
-                    FROM budget_state WHERE id = 1
-                    """
-                ).fetchone()
+                conn.execute(_CREATE_SQL)
+                existing = conn.execute(_SELECT_SQL).fetchone()
                 if existing is None:
                     conn.execute(
                         """
                         INSERT INTO budget_state (
                             id, remaining, consumed, max_budget, r_best,
                             mechanism, last_kind, last_released_score,
-                            last_improved, schema_version
-                        ) VALUES (1, ?, 0, ?, NULL, ?, NULL, NULL, NULL, ?)
+                            last_improved, threshold_gamma, schema_version
+                        ) VALUES (1, ?, 0, ?, NULL, ?, NULL, NULL, NULL, NULL, ?)
                         """,
                         (
                             self._max_budget,
@@ -155,25 +150,28 @@ class SqliteBudgetLedger:
                         ),
                     )
                 else:
-                    remaining, consumed, max_budget, mechanism = existing
-                    if int(max_budget) != self._max_budget:
+                    snap = self._row_to_snapshot(existing)
+                    if snap.max_budget != self._max_budget:
                         raise ContractError("budget schema mismatch")
-                    if str(mechanism) != self._mechanism.value:
-                        raise ContractError("budget schema mismatch")
-                    if int(remaining) + int(consumed) != int(max_budget):
+                    if snap.mechanism is not self._mechanism:
                         raise ContractError("budget schema mismatch")
                 conn.execute(f"PRAGMA user_version = {BUDGET_SCHEMA_VERSION}")
                 conn.commit()
             except ContractError:
+                _rollback(conn)
                 raise
             except sqlite3.Error as exc:
+                _rollback(conn)
                 raise ContractError("cannot initialize budget") from exc
+            except Exception:
+                _rollback(conn)
+                raise
 
     def _row_to_snapshot(self, row: object) -> BudgetSnapshot:
         if row is None or not isinstance(row, tuple):
             raise ContractError("budget state is missing")
         cells = cast(tuple[object, ...], row)
-        if len(cells) != 8:
+        if len(cells) != 9:
             raise ContractError("budget state is missing")
         remaining = cells[0]
         consumed = cells[1]
@@ -183,6 +181,7 @@ class SqliteBudgetLedger:
         last_kind = cells[5]
         last_score = cells[6]
         last_improved = cells[7]
+        threshold_gamma = cells[8]
         try:
             kind = ReleaseKind(str(last_kind)) if last_kind is not None else None
             improved = None if last_improved is None else bool(_as_int(last_improved))
@@ -197,6 +196,9 @@ class SqliteBudgetLedger:
                     None if last_score is None else _as_float(last_score)
                 ),
                 last_improved=improved,
+                threshold_gamma=(
+                    None if threshold_gamma is None else _as_float(threshold_gamma)
+                ),
             )
         except (TypeError, ValueError, ValidationError) as exc:
             raise ContractError("budget schema mismatch") from exc
@@ -219,6 +221,13 @@ class SqliteBudgetLedger:
             raise ContractError("invalid budget mutation")
         if decision.mechanism is not state.mechanism:
             raise ContractError("budget mechanism mismatch")
+
+
+def _rollback(conn: sqlite3.Connection) -> None:
+    try:
+        conn.rollback()
+    except sqlite3.Error:
+        return
 
 
 def _as_int(value: object) -> int:

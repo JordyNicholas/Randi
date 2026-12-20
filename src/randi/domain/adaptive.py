@@ -87,8 +87,9 @@ class BudgetSnapshot(DomainModel):
     last_kind: ReleaseKind | None = None
     last_released_score: float | None = None
     last_improved: bool | None = None
+    threshold_gamma: float | None = None
 
-    @field_validator("r_best", "last_released_score")
+    @field_validator("r_best", "last_released_score", "threshold_gamma")
     @classmethod
     def optional_finite(cls, value: float | None) -> float | None:
         if value is not None and not math.isfinite(value):
@@ -117,8 +118,9 @@ class ReleaseDecision(DomainModel):
     mechanism: MechanismKind
     next_consumed: int = Field(ge=0)
     next_r_best: float | None = None
+    next_threshold_gamma: float | None = None
 
-    @field_validator("released_score", "next_r_best")
+    @field_validator("released_score", "next_r_best", "next_threshold_gamma")
     @classmethod
     def optional_finite_scores(cls, value: float | None) -> float | None:
         if value is not None and not math.isfinite(value):
@@ -144,28 +146,32 @@ def apply_thresholdout(
     params: ThresholdoutParams,
     noise: NoiseSource,
 ) -> ReleaseDecision:
-    """Reusable holdout (arXiv:1506.02629 Algorithm 1).
+    """Reusable holdout (arXiv:1506.02629 Algorithm 1 / Sparse Vector).
 
-    Sample xi ~ Lap(2*sigma) (or N(0, sigma^2) when Gaussian). If
-    ``|holdout - visible| <= T + xi``, release the visible score and consume
-    nothing. Otherwise consume one budget unit and release holdout + xi'
-    with xi' ~ Lap(4*sigma) (or N(0, (2*sigma)^2)). Budget 0 fail-closes
-    only on the over-threshold path.
+    Persist ``gamma ~ Lap(2*sigma)`` (or N(0, (2*sigma)^2) when Gaussian)
+    and refresh it only when a holdout query consumes budget. Each query
+    draws fresh ``eta ~ Lap(4*sigma)``. If
+    ``|holdout - visible| <= T + gamma + eta``, release the visible score
+    and consume nothing. Otherwise consume one unit, resample ``gamma``,
+    and release ``holdout + Lap(sigma)``. Budget 0 fail-closes on every
+    query, before noise or any comparison against holdout.
     """
     visible = require_finite(visible_score, what="visible_score")
     holdout = require_finite(holdout_score, what="holdout_score")
     if state.mechanism is not MechanismKind.THRESHOLDOUT:
         raise ContractError("budget mechanism mismatch")
+    if state.remaining < 1:
+        raise QueryBudgetExceeded("budget exhausted")
 
-    threshold_scale = 2.0 * params.sigma
-    output_scale = 4.0 * params.sigma
-    if params.noise_family is NoiseFamily.GAUSSIAN:
-        threshold_scale = params.sigma
-        output_scale = 2.0 * params.sigma
-
-    xi = noise.sample(family=params.noise_family, scale=threshold_scale)
+    gamma_scale = 2.0 * params.sigma
+    eta_scale = 4.0 * params.sigma
+    release_scale = params.sigma
+    gamma = state.threshold_gamma
+    if gamma is None:
+        gamma = noise.sample(family=params.noise_family, scale=gamma_scale)
+    eta = noise.sample(family=params.noise_family, scale=eta_scale)
     gap = abs(holdout - visible)
-    if gap <= params.threshold + xi:
+    if gap <= params.threshold + gamma + eta:
         return ReleaseDecision(
             released_score=visible,
             kind=ReleaseKind.VISIBLE,
@@ -175,11 +181,11 @@ def apply_thresholdout(
             mechanism=MechanismKind.THRESHOLDOUT,
             next_consumed=state.consumed,
             next_r_best=state.r_best,
+            next_threshold_gamma=gamma,
         )
-    if state.remaining < 1:
-        raise QueryBudgetExceeded("budget exhausted")
-    xi_prime = noise.sample(family=params.noise_family, scale=output_scale)
-    released = require_finite(holdout + xi_prime, what="released_score")
+    nu = noise.sample(family=params.noise_family, scale=release_scale)
+    released = require_finite(holdout + nu, what="released_score")
+    new_gamma = noise.sample(family=params.noise_family, scale=gamma_scale)
     return ReleaseDecision(
         released_score=released,
         kind=ReleaseKind.NOISED_HOLDOUT,
@@ -189,6 +195,7 @@ def apply_thresholdout(
         mechanism=MechanismKind.THRESHOLDOUT,
         next_consumed=state.consumed + 1,
         next_r_best=state.r_best,
+        next_threshold_gamma=new_gamma,
     )
 
 
@@ -216,6 +223,8 @@ def apply_ladder(
     holdout = require_finite(holdout_score, what="holdout_score")
     if state.mechanism is not MechanismKind.LADDER:
         raise ContractError("budget mechanism mismatch")
+    if state.remaining < 1:
+        raise QueryBudgetExceeded("budget exhausted")
     rounded = ladder_floor(holdout, params.eta)
     baseline = state.r_best
     beats = baseline is None or holdout > baseline + params.eta
@@ -232,8 +241,6 @@ def apply_ladder(
             next_consumed=state.consumed,
             next_r_best=baseline,
         )
-    if state.remaining < 1:
-        raise QueryBudgetExceeded("budget exhausted")
     return ReleaseDecision(
         released_score=rounded,
         kind=ReleaseKind.LADDER_IMPROVED,

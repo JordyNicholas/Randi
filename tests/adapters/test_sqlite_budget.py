@@ -42,6 +42,7 @@ def test_init_snapshot_full_budget(tmp_path: Path) -> None:
     assert snap.consumed == 0
     assert snap.max_budget == 5
     assert snap.schema_version == 1
+    assert snap.threshold_gamma is None
     assert snap.exhausted is False
 
 
@@ -109,6 +110,59 @@ def test_concurrent_over_threshold_queries_do_not_overspend(tmp_path: Path) -> N
     assert snap.remaining + snap.consumed == snap.max_budget
 
 
+def test_max_budget_bool_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ContractError, match="max_budget"):
+        SqliteBudgetLedger(
+            tmp_path / "budget.sqlite",
+            max_budget=True,  # type: ignore[arg-type]
+            mechanism=MechanismKind.THRESHOLDOUT,
+        )
+
+
+def test_threshold_gamma_persists_across_below_threshold_queries(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=2)
+    params = ThresholdoutParams(threshold=10.0, sigma=0.05)
+    noise = SeededNoise(seed=42)
+    first = submit_adaptive_query(
+        ledger=ledger,
+        visible_score=0.50,
+        holdout_score=0.50,
+        thresholdout=params,
+        ladder=None,
+        noise=noise,
+    )
+    assert first.kind.value == "visible"
+    gamma = ledger.snapshot().threshold_gamma
+    assert gamma is not None
+    second = submit_adaptive_query(
+        ledger=ledger,
+        visible_score=0.51,
+        holdout_score=0.50,
+        thresholdout=params,
+        ladder=None,
+        noise=noise,
+    )
+    assert second.kind.value == "visible"
+    assert ledger.snapshot().threshold_gamma == gamma
+    reopened = SqliteBudgetLedger(
+        path, max_budget=2, mechanism=MechanismKind.THRESHOLDOUT
+    )
+    assert reopened.snapshot().threshold_gamma == gamma
+    spent = submit_adaptive_query(
+        ledger=reopened,
+        visible_score=0.0,
+        holdout_score=1.0,
+        thresholdout=ThresholdoutParams(threshold=0.0, sigma=0.05),
+        ladder=None,
+        noise=noise,
+    )
+    assert spent.kind.value == "noised_holdout"
+    assert reopened.snapshot().threshold_gamma != gamma
+
+
 def test_budget_db_does_not_store_holdout_text(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     ledger = _ledger(path, max_budget=1)
@@ -116,4 +170,4 @@ def test_budget_db_does_not_store_holdout_text(tmp_path: Path) -> None:
     raw = path.read_bytes()
     assert b"UNIQUE_HOLDOUT" not in raw
     assert b"case_id" not in raw
-    assert BUDGET_SCHEMA_VERSION == 1
+    assert BUDGET_SCHEMA_VERSION == 2

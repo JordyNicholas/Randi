@@ -13,7 +13,7 @@ from randi.domain.errors import ContractError
 @contextlib.contextmanager
 def open_sqlite(path: Path, *, what: str) -> Generator[sqlite3.Connection]:
     try:
-        conn = sqlite3.connect(path, timeout=30)
+        conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     except sqlite3.Error as exc:
         raise ContractError(f"cannot open {what}") from exc
     with contextlib.closing(conn):

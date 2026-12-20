@@ -20,7 +20,24 @@ from randi.domain.adaptive import (
     require_finite,
 )
 from randi.domain.errors import ContractError, QueryBudgetExceeded
-from randi.domain.noise import SeededNoise
+from randi.domain.noise import NoiseFamily, SeededNoise
+
+
+class _ScriptedNoise:
+    def __init__(self, draws: list[float]) -> None:
+        self._draws = list(draws)
+        self.scales: list[float] = []
+
+    def sample(self, *, family: NoiseFamily, scale: float) -> float:
+        self.scales.append(scale)
+        if not self._draws:
+            raise AssertionError("unexpected noise sample")
+        return self._draws.pop(0)
+
+
+class _BoomNoise:
+    def sample(self, *, family: NoiseFamily, scale: float) -> float:
+        raise AssertionError("must not sample noise at budget 0")
 
 
 def _snapshot(
@@ -30,6 +47,7 @@ def _snapshot(
     max_budget: int = 3,
     r_best: float | None = None,
     mechanism: MechanismKind = MechanismKind.THRESHOLDOUT,
+    threshold_gamma: float | None = None,
 ) -> BudgetSnapshot:
     return BudgetSnapshot(
         remaining=remaining,
@@ -37,6 +55,7 @@ def _snapshot(
         max_budget=max_budget,
         r_best=r_best,
         mechanism=mechanism,
+        threshold_gamma=threshold_gamma,
     )
 
 
@@ -78,7 +97,6 @@ def test_thresholdout_releases_noised_holdout_and_consumes_budget() -> None:
 
 def test_thresholdout_fail_closed_when_over_threshold_and_budget_zero() -> None:
     params = ThresholdoutParams(threshold=0.01, sigma=0.0)
-    noise = SeededNoise(seed=42)
     state = _snapshot(remaining=0, consumed=3, max_budget=3)
     with pytest.raises(QueryBudgetExceeded, match="budget exhausted"):
         apply_thresholdout(
@@ -86,24 +104,21 @@ def test_thresholdout_fail_closed_when_over_threshold_and_budget_zero() -> None:
             holdout_score=0.10,
             state=state,
             params=params,
-            noise=noise,
+            noise=_BoomNoise(),
         )
 
 
-def test_thresholdout_within_threshold_still_works_at_budget_zero() -> None:
+def test_thresholdout_exact_match_at_budget_zero_is_exhausted() -> None:
     params = ThresholdoutParams(threshold=0.2, sigma=0.0)
-    noise = SeededNoise(seed=42)
     state = _snapshot(remaining=0, consumed=2, max_budget=2)
-    decision = apply_thresholdout(
-        visible_score=0.50,
-        holdout_score=0.55,
-        state=state,
-        params=params,
-        noise=noise,
-    )
-    assert decision.kind is ReleaseKind.VISIBLE
-    assert decision.budget_consumed_this_query == 0
-    assert decision.budget_remaining == 0
+    with pytest.raises(QueryBudgetExceeded, match="budget exhausted"):
+        apply_thresholdout(
+            visible_score=0.55,
+            holdout_score=0.55,
+            state=state,
+            params=params,
+            noise=_BoomNoise(),
+        )
 
 
 def test_thresholdout_sigma_zero_is_deterministic() -> None:
@@ -238,7 +253,7 @@ def test_ladder_fail_closed_when_improvement_and_budget_zero() -> None:
         apply_ladder(holdout_score=0.90, state=state, params=params)
 
 
-def test_ladder_no_improvement_at_budget_zero_returns_r_best() -> None:
+def test_ladder_non_improving_query_at_budget_zero_is_exhausted() -> None:
     params = LadderParams(eta=0.05)
     state = _snapshot(
         remaining=0,
@@ -247,10 +262,8 @@ def test_ladder_no_improvement_at_budget_zero_returns_r_best() -> None:
         r_best=0.80,
         mechanism=MechanismKind.LADDER,
     )
-    decision = apply_ladder(holdout_score=0.81, state=state, params=params)
-    assert decision.kind is ReleaseKind.LADDER_BEST
-    assert decision.released_score == pytest.approx(0.80)
-    assert decision.budget_consumed_this_query == 0
+    with pytest.raises(QueryBudgetExceeded, match="budget exhausted"):
+        apply_ladder(holdout_score=0.81, state=state, params=params)
 
 
 def test_ladder_fail_closed_on_first_query_when_budget_zero() -> None:
@@ -342,6 +355,47 @@ def test_candidate_holdout_pass_rate_fail_closed_when_empty() -> None:
                 ),
             )
         )
+
+
+def test_thresholdout_persists_gamma_below_threshold_and_resamples_on_spend() -> None:
+    params = ThresholdoutParams(threshold=0.1, sigma=0.05)
+    below = _ScriptedNoise([0.01, 0.02])
+    first = apply_thresholdout(
+        visible_score=0.50,
+        holdout_score=0.50,
+        state=_snapshot(),
+        params=params,
+        noise=below,
+    )
+    assert below.scales == [0.10, 0.20]
+    assert first.kind is ReleaseKind.VISIBLE
+    assert first.next_threshold_gamma == 0.01
+    assert first.budget_consumed_this_query == 0
+
+    again = _ScriptedNoise([0.03])
+    second = apply_thresholdout(
+        visible_score=0.50,
+        holdout_score=0.50,
+        state=_snapshot(threshold_gamma=0.01),
+        params=params,
+        noise=again,
+    )
+    assert again.scales == [0.20]
+    assert second.next_threshold_gamma == 0.01
+
+    over = _ScriptedNoise([0.0, 0.07, 0.11])
+    spent = apply_thresholdout(
+        visible_score=0.0,
+        holdout_score=1.0,
+        state=_snapshot(threshold_gamma=0.01),
+        params=ThresholdoutParams(threshold=0.0, sigma=0.05),
+        noise=over,
+    )
+    assert over.scales == [0.20, 0.05, 0.10]
+    assert spent.kind is ReleaseKind.NOISED_HOLDOUT
+    assert spent.released_score == pytest.approx(1.07)
+    assert spent.next_threshold_gamma == 0.11
+    assert spent.budget_consumed_this_query == 1
 
 
 def test_public_payload_has_no_holdout_score_field() -> None:

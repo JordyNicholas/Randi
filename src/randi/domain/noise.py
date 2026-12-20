@@ -4,14 +4,13 @@ Two sources are supported:
 
 * ``SeededNoise`` — ``random.Random(seed)`` for deterministic tests. This is
   **not** cryptographic and is **not** the paper's private randomness.
-* ``CsprngNoise`` — ``secrets`` / ``os.urandom`` for operator-facing MCP
-  deployments. Documented as the production default via ``--rng csprng``.
+* ``CsprngNoise`` — ``secrets`` for operator-facing MCP deployments.
+  Production default is ``--rng csprng``.
 """
 
 from __future__ import annotations
 
 import math
-import os
 import random
 import secrets
 from enum import StrEnum
@@ -70,20 +69,20 @@ class SeededNoise:
 
 
 def _csprng_unit_open() -> float:
-    """Uniform in (0, 1), never 0 or 1, so logs are finite."""
-    n = int.from_bytes(secrets.token_bytes(8), "big")
-    return (n + 1) / (2**64 + 1)
+    """Uniform in (0, 1), never 0 or 1, so logs are finite.
+
+    ``(randbits(53) + 0.5) / 2**53`` is the open unit interval in float64.
+    """
+    return (secrets.randbits(53) + 0.5) / (1 << 53)
 
 
 class CsprngNoise:
-    """Cryptographic noise via ``secrets`` (and ``os.urandom`` under it)."""
+    """Cryptographic noise via ``secrets``."""
 
     def sample(self, *, family: NoiseFamily, scale: float) -> float:
         scale = _require_scale(scale)
         if scale == 0.0:
             return 0.0
-        # Touch os.urandom so the CSPRNG path is explicit and auditable.
-        os.urandom(1)
         if family is NoiseFamily.LAPLACE:
             return _laplace(_csprng_unit_open(), _csprng_unit_open(), scale)
         return _gaussian(_csprng_unit_open(), _csprng_unit_open(), scale)

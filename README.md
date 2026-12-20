@@ -41,7 +41,7 @@ uv run randi mcp \
   --holdout-score 0.62
 ```
 
-`--mechanism ladder` requires `--eta`. `--holdout-results` JSONL may replace `--holdout-score` (holdout candidate pass rate is computed once at start). `--rng seeded` (default seed `42`) is for tests; it is not the papers' private randomness. This is the reusable-holdout *mechanism*, not a differential-privacy guarantee.
+`--mechanism ladder` requires `--eta`. `--holdout-results` JSONL may replace `--holdout-score` (holdout candidate pass rate is computed once at start). `--rng` defaults to `csprng`. `--rng seeded` (seed `42` by default) is for tests; it is not the papers' private randomness. This is the reusable-holdout *mechanism*, not a differential-privacy guarantee.
 
 ### `randi run`
 

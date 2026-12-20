@@ -23,6 +23,7 @@ from randi.domain.adaptive import (
 from randi.domain.errors import ContractError
 from randi.domain.noise import CsprngNoise, NoiseFamily, SeededNoise
 from randi.domain.paths import validate_fs_path
+from randi.domain.sanitize import public_error_message
 
 MCP_HELP = "Serve aggregate-only MCP tools over stdio JSON-RPC 2.0"
 MCP_DESCRIPTION = (
@@ -79,8 +80,8 @@ def configure_mcp_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--rng",
         choices=("seeded", "csprng"),
-        default="seeded",
-        help="Noise source: seeded Random for tests, or CSPRNG (default: seeded)",
+        default="csprng",
+        help="Noise source: CSPRNG (default) or seeded Random for tests",
     )
     parser.add_argument(
         "--seed",
@@ -112,13 +113,23 @@ def run_mcp(args: argparse.Namespace) -> int:
         server = build_mcp_server(args)
         return server.serve(sys.stdin.buffer, sys.stdout.buffer)
     except (ContractError, ValidationError, OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(_startup_error(exc), file=sys.stderr)
         return 2
+
+
+def _startup_error(exc: BaseException) -> str:
+    """Operator-facing stderr without vault, config, or budget file paths."""
+    if isinstance(exc, OSError):
+        return f"error: {public_error_message(exc)}"
+    text = str(exc)
+    if "/" in text or "\\" in text:
+        return f"error: {public_error_message(exc)}"
+    return f"error: {text}"
 
 
 def build_mcp_server(args: argparse.Namespace) -> McpStdioServer:
     mechanism = MechanismKind(args.mechanism)
-    if args.max_budget < 1:
+    if isinstance(args.max_budget, bool) or args.max_budget < 1:
         raise ContractError("max_budget must be >= 1")
     holdout_score = _bound_holdout_score(args)
     thresholdout: ThresholdoutParams | None = None

@@ -7,6 +7,7 @@ include vault paths, runner commands, or budget DB paths.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from typing import BinaryIO, cast
 
@@ -57,10 +58,12 @@ class GateSummaryArgs(_McpModel):
 class AdaptiveQueryArgs(_McpModel):
     visible_score: float
 
-    @field_validator("visible_score")
+    @field_validator("visible_score", mode="before")
     @classmethod
-    def visible_is_finite(cls, value: float) -> float:
-        return require_finite(value, what="visible_score")
+    def visible_is_strict_finite(cls, value: object) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("visible_score must be a finite number")
+        return require_finite(float(value), what="visible_score")
 
 
 class InitializeParams(BaseModel):
@@ -185,23 +188,31 @@ class McpStdioServer:
             _write_json(stdout, _error_obj(None, INVALID_REQUEST, "Invalid Request"))
             return
         data = cast(dict[str, object], payload)
-        rpc_id = data.get("id", _MISSING)
-        is_notification = rpc_id is _MISSING
+        if "id" in data:
+            try:
+                rpc_id = _jsonrpc_id(data["id"])
+            except _InvalidJsonRpcId:
+                _write_json(
+                    stdout, _error_obj(None, INVALID_REQUEST, "Invalid Request")
+                )
+                return
+            is_notification = False
+        else:
+            rpc_id = None
+            is_notification = True
         try:
             result = self._dispatch(data, is_notification=is_notification)
         except _RpcError as exc:
             if is_notification:
                 return
-            _write_json(stdout, _error_obj(_jsonrpc_id(rpc_id), exc.code, exc.message))
+            _write_json(stdout, _error_obj(rpc_id, exc.code, exc.message))
             return
         except QueryBudgetExceeded as exc:
             if is_notification:
                 return
             _write_json(
                 stdout,
-                _result_obj(
-                    _jsonrpc_id(rpc_id), _tool_error(public_error_message(exc))
-                ),
+                _result_obj(rpc_id, _tool_error(public_error_message(exc))),
             )
             return
         except (ContractError, ValidationError, ValueError) as exc:
@@ -210,7 +221,7 @@ class McpStdioServer:
             _write_json(
                 stdout,
                 _error_obj(
-                    _jsonrpc_id(rpc_id),
+                    rpc_id,
                     INVALID_PARAMS,
                     public_error_message(exc),
                 ),
@@ -221,12 +232,12 @@ class McpStdioServer:
                 return
             _write_json(
                 stdout,
-                _error_obj(_jsonrpc_id(rpc_id), INTERNAL_ERROR, "internal error"),
+                _error_obj(rpc_id, INTERNAL_ERROR, "internal error"),
             )
             return
         if is_notification or result is _NO_REPLY:
             return
-        _write_json(stdout, _result_obj(_jsonrpc_id(rpc_id), result))
+        _write_json(stdout, _result_obj(rpc_id, result))
 
     def _dispatch(self, data: dict[str, object], *, is_notification: bool) -> object:
         if data.get("jsonrpc") != JSONRPC:
@@ -343,25 +354,35 @@ class _LineTooLong(Exception):
     pass
 
 
-class _Missing:
+class _InvalidJsonRpcId(Exception):
     pass
 
 
-_MISSING: object = _Missing()
 _NO_REPLY: object = object()
+_DRAIN_CHUNK = 4096
+
+JsonRpcId = str | int | float | None
 
 
-def _jsonrpc_id(value: object) -> str | int | None:
-    if value is None or (isinstance(value, (str, int)) and not isinstance(value, bool)):
+def _jsonrpc_id(value: object) -> JsonRpcId:
+    if value is None:
+        return None
+    if isinstance(value, str):
         return value
-    return None
+    if isinstance(value, bool):
+        raise _InvalidJsonRpcId
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    raise _InvalidJsonRpcId
 
 
-def _result_obj(rpc_id: str | int | None, result: object) -> dict[str, object]:
+def _result_obj(rpc_id: JsonRpcId, result: object) -> dict[str, object]:
     return {"jsonrpc": JSONRPC, "id": rpc_id, "result": result}
 
 
-def _error_obj(rpc_id: str | int | None, code: int, message: str) -> dict[str, object]:
+def _error_obj(rpc_id: JsonRpcId, code: int, message: str) -> dict[str, object]:
     return {
         "jsonrpc": JSONRPC,
         "id": rpc_id,
@@ -395,21 +416,24 @@ def _write_json(stdout: BinaryIO, obj: dict[str, object]) -> None:
 
 
 def _read_line_limited(stdin: BinaryIO, *, max_bytes: int) -> bytes | None:
-    buf = bytearray()
-    while True:
-        chunk = stdin.read(1)
-        if chunk == b"":
-            if not buf:
-                return None
-            return bytes(buf)
-        if chunk == b"\n":
-            if buf.endswith(b"\r"):
-                del buf[-1]
-            return bytes(buf)
-        buf.extend(chunk)
-        if len(buf) > max_bytes:
-            while True:
-                extra = stdin.read(1)
-                if extra in (b"", b"\n"):
-                    break
+    raw = stdin.readline(max_bytes + 1)
+    if raw == b"":
+        return None
+    if b"\n" not in raw:
+        if len(raw) > max_bytes:
+            _drain_overlong_line(stdin)
             raise _LineTooLong()
+        return raw
+    line = raw.split(b"\n", 1)[0]
+    if line.endswith(b"\r"):
+        line = line[:-1]
+    if len(line) > max_bytes:
+        raise _LineTooLong()
+    return line
+
+
+def _drain_overlong_line(stdin: BinaryIO) -> None:
+    while True:
+        piece = stdin.read(_DRAIN_CHUNK)
+        if piece == b"" or b"\n" in piece:
+            return

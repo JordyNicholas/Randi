@@ -35,6 +35,8 @@ def test_mcp_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert "aggregate" in out.lower()
     assert "--budget-db" in out
     assert "--mechanism" in out
+    assert "default" in out.lower()
+    assert "csprng" in out
 
 
 def test_mcp_requires_holdout_binding(
@@ -55,6 +57,35 @@ def test_mcp_requires_holdout_binding(
     err = capsys.readouterr().err
     assert "holdout-score" in err
     assert "UNIQUE_HOLDOUT" not in err
+
+
+def test_mcp_startup_oserror_does_not_leak_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "/secret/holdout-vault.jsonl"
+
+    def boom(_args: object) -> None:
+        raise OSError(2, "No such file or directory", secret)
+
+    monkeypatch.setattr("randi.cli.mcp.build_mcp_server", boom)
+    code = main(
+        [
+            "mcp",
+            "--budget-db",
+            str(tmp_path / "b.sqlite"),
+            "--mechanism",
+            "thresholdout",
+            "--max-budget",
+            "1",
+            "--holdout-score",
+            "0.5",
+        ]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert secret not in err
+    assert "holdout-vault" not in err
+    assert "error:" in err
 
 
 def test_mcp_stdio_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

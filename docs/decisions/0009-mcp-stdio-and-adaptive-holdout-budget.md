@@ -35,8 +35,8 @@ Layout:
 
 * `domain/adaptive.py`, `domain/noise.py`, `domain/sanitize.py` — release rules, noise, leak projection.
 * `ports.BudgetLedger` — `snapshot` / `transact` with the mechanism callback inside the lock.
-* `adapters/sqlite_budget.py` — `BEGIN IMMEDIATE`, conservation check, fail-closed schema.
-* `adapters/mcp_stdio.py` — line-delimited JSON-RPC 2.0: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
+* `adapters/sqlite_budget.py` — `isolation_level=None`, explicit `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK`, conservation check, fail-closed schema (`threshold_gamma` persisted).
+* `adapters/mcp_stdio.py` — line-delimited JSON-RPC 2.0: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Stdin is capped with `readline(max+1)` and chunked drain.
 * `cli/mcp.py` — `randi mcp`.
 
 ### Consequences
@@ -45,13 +45,13 @@ Layout:
 * Good, because tool argument models use `extra="forbid"`. `adaptive_query` accepts only `visible_score`. Holdout aggregates are bound with `--holdout-score` or computed once from `--holdout-results` at startup.
 * Good, because `ReleaseDecision.public_payload()` has no `holdout_score` field, and `sanitize_public_mapping` rejects forbidden keys and holdout-shaped strings before stdout.
 * Bad, because this is **not** a drop-in implementation of the papers' theorems. See honesty caveats below.
-* Bad, because a seeded RNG (`--rng seeded`, default seed `42`) is for tests and reproducibility, not the papers' private randomness. Operators who want cryptographic noise set `--rng csprng`.
+* Bad, because a seeded RNG (`--rng seeded`, default seed `42`) is for tests and reproducibility, not the papers' private randomness. Production default is `--rng csprng`.
 
 ## Honesty caveats (do not overclaim)
 
-Thresholdout in this tree follows Algorithm 1 of [arXiv 1506.02629](https://arxiv.org/abs/1506.02629): sample ξ ~ Lap(2σ) (or N(0, σ²) when `--noise gaussian`); if `|holdout − visible| ≤ T + ξ`, release the visible score and consume nothing; otherwise consume one budget unit and release holdout + ξ′ with ξ′ ~ Lap(4σ) (or N(0, (2σ)²)). Budget 0 fail-closes only on the over-threshold path.
+Thresholdout in this tree follows Algorithm 1 / Sparse Vector Technique of [arXiv:1506.02629](https://arxiv.org/abs/1506.02629): persist `gamma ~ Lap(2σ)` (or N(0, (2σ)²) when `--noise gaussian`), refreshed only when a holdout query consumes budget; each query draws fresh `eta ~ Lap(4σ)` (Gaussian analogue: scale `4σ`); if `|holdout − visible| ≤ T + gamma + eta`, release the visible score and consume nothing; otherwise consume one budget unit, resample `gamma`, and release `holdout + Lap(σ)` (Gaussian analogue: scale `σ`). Budget 0 fail-closes on **every** query before noise sampling or any comparison against holdout, so a caller cannot reconstruct `holdout_score` by distinguishing `VISIBLE` from `"budget exhausted"`.
 
-The Ladder follows the reusable-holdout *idea* of [arXiv 1502.04585](https://arxiv.org/abs/1502.04585): persist `R_best`; reveal a new η-grid floor only when the candidate holdout beats `R_best` by more than η; otherwise return `R_best` without the exact candidate score.
+The Ladder follows the reusable-holdout *idea* of [arXiv:1502.04585](https://arxiv.org/abs/1502.04585): persist `R_best`; reveal a new η-grid floor only when the candidate holdout beats `R_best` by more than η; otherwise return `R_best` without the exact candidate score. Budget 0 likewise fail-closes before the `holdout > R_best + eta` test.
 
 This implementation does **not** claim:
 
@@ -64,9 +64,9 @@ Budget accounting is **classic 1-unit-per-holdout-release**, not a Rényi or zCD
 
 ## Validation
 
-* Domain tests: within-threshold visible release; over-threshold consume; Ladder improve / no-improve; fail-closed at budget 0; public payload has no `holdout_score`.
-* SQLite tests: conservation, reopen mismatch fail-closed, concurrent over-threshold queries cannot overspend (`BEGIN IMMEDIATE`).
-* MCP tests: initialize / tools/list / tools/call; hostile extra fields (`vault`, `case_id`, `holdout_score`) → invalid params; oversized lines and malformed JSON → parse error; no holdout phrase, vault path, or `case_id` in stdout.
+* Domain tests: within-threshold visible release; over-threshold consume; persistent `gamma` across below-threshold queries and resample on spend; Ladder improve / no-improve; fail-closed at budget 0 even for exact-match / non-improving queries; public payload has no `holdout_score`.
+* SQLite tests: conservation, reopen mismatch fail-closed, concurrent over-threshold queries cannot overspend (`BEGIN IMMEDIATE`), persisted `threshold_gamma`.
+* MCP tests: initialize / tools/list / tools/call; hostile extra fields (`vault`, `case_id`, `holdout_score`) → invalid params; oversized lines and malformed JSON → parse error; strict `visible_score` / JSON-RPC `id`; no holdout phrase, vault path, or `case_id` in stdout.
 * BDD: `tests/features/mcp_aggregates.feature`.
 * `pyright` strict; `ruff`; license gate; domain still must not import `sqlite3` or adapters.
 

@@ -30,6 +30,22 @@ Feature: MCP aggregate-only adaptive holdout
     Then the last tool result is a budget exhausted error
     And MCP traffic contains no holdout leaks
 
+  Scenario: Budget 0 rejects even an exact-match visible score
+    Given an MCP server using thresholdout with budget 1 and holdout score 0.50
+    When the client initializes the MCP session
+    And the client submits visible score 0.90
+    And the client submits visible score 0.50
+    Then the last tool result is a budget exhausted error
+    And MCP traffic contains no holdout leaks
+
+  Scenario: Ladder at exhausted budget rejects a non-improving query
+    Given an MCP server using ladder with budget 1 eta 0.05 and holdout score 0.73
+    When the client initializes the MCP session
+    And the client submits visible score 0.10
+    And the client submits visible score 0.10
+    Then the last tool result is a budget exhausted error
+    And MCP traffic contains no holdout leaks
+
   Scenario: Ladder hides a non-improving exact holdout score
     Given an MCP server using ladder with budget 2 eta 0.05 and holdout score 0.73
     When the client initializes the MCP session
