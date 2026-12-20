@@ -105,9 +105,30 @@ def test_cli_error_paths_do_not_leak(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("RANDI_HMAC_KEY", HMAC_KEY)
+    # GitHub Actions injects GITHUB_EVENT_*; isolate so this audit stays fail-closed.
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     baseline, candidate = _write_pair(tmp_path)
     vault = write_vault(tmp_path / "vault.jsonl", 1, phrase=HOLDOUT_PHRASE)
     fps = tmp_path / "fps.json"
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps(
+            {
+                "action": "opened",
+                "pull_request": {
+                    "body": HOLDOUT_PLAINTEXT,
+                    "head": {
+                        "sha": "a" * 40,
+                        "repo": {"full_name": "fork/randi"},
+                    },
+                    "base": {"repo": {"full_name": "org/randi"}},
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     phrases = tmp_path / "phrases.jsonl"
     phrases.write_text(
         json.dumps({"split": "holdout", "text": HOLDOUT_PLAINTEXT}) + "\n",
@@ -159,7 +180,14 @@ def test_cli_error_paths_do_not_leak(
             "--candidate",
             "python -c pass",
         ],
-        ["check-github-event"],
+        ["check-github-event", "--event-path", str(tmp_path / "missing-event.json")],
+        [
+            "check-github-event",
+            "--event-path",
+            str(event_path),
+            "--event-name",
+            "pull_request_target",
+        ],
         ["github-exit", "--cli-exit", "-3"],
         [
             "mcp",
@@ -188,7 +216,7 @@ def test_cli_error_paths_do_not_leak(
         code = main(argv)
         captured = capsys.readouterr()
         blob = captured.out + captured.err
-        assert code == 2
+        assert code == 2, argv
         assert_zero_leak(blob, extra=extra)
 
 
