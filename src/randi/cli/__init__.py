@@ -30,6 +30,12 @@ from randi.cli.github_exit import (
     configure_github_exit_parser,
     run_github_exit,
 )
+from randi.cli.mcp import (
+    MCP_DESCRIPTION,
+    MCP_HELP,
+    configure_mcp_parser,
+    run_mcp,
+)
 from randi.cli.run import (
     RUN_DESCRIPTION,
     RUN_HELP,
@@ -45,7 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Anti-Goodhart promotion gate for LLM apps. Compares baseline "
             "and candidate evaluations and returns APPROVE, INCONCLUSIVE, "
             "or BLOCK. Use `randi run` for trusted holdout execution; "
-            "`randi compare` is for local or visible runs."
+            "`randi compare` is for local or visible runs; `randi mcp` serves "
+            "aggregate-only tools over stdio."
         ),
     )
     parser.add_argument(
@@ -85,6 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
         description=GITHUB_EXIT_DESCRIPTION,
     )
     configure_github_exit_parser(github_exit)
+    mcp = subparsers.add_parser(
+        "mcp",
+        help=MCP_HELP,
+        description=MCP_DESCRIPTION,
+    )
+    configure_mcp_parser(mcp)
     return parser
 
 
@@ -101,5 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_check_github_event(args)
     if args.command == "github-exit":
         return run_github_exit(args)
+    if args.command == "mcp":
+        return run_mcp(args)
     parser.print_help()
     return 0

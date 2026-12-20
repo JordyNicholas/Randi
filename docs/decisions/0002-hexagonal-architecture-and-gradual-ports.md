@@ -93,6 +93,6 @@ v0.2 ports (M3 implements the first four; M4 implements `GitHubReporter`):
 
 Trusted vs untrusted context (v0.2): holdout results must be produced by a trusted gate job. A JSON file produced inside a PR can be forged. The DeepEval **import** adapter is for the `visible` split or local use; **run** mode is the trusted path (DeepEval 4.3.6 contract notes live in [docs/roadmap.md](../roadmap.md)).
 
-Driving adapters: CLI now; GitHub Action in v0.2; MCP in v0.3+. LangGraph is not part of the core (optional demo loop only, if used at all).
+Driving adapters: CLI; GitHub Action in v0.2; MCP stdio in M5 ([ADR 0009](0009-mcp-stdio-and-adaptive-holdout-budget.md)). LangGraph is not part of the core (optional demo loop only, if used at all). M5 adds port `BudgetLedger`.
 
 Related: [ADR 0003](0003-pydantic-domain-contracts-and-zero-leak.md), [ADR 0006](0006-change-inspector-and-security-controls.md).

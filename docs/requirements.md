@@ -27,8 +27,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | FR-17 | `HoldoutVault` with query counter | M3 | 0002, 0007 |
 | FR-18 | DeepEvalAdapter **run** mode in the trusted job | M4 | 0002, 0008 |
 | FR-19 | Thin GitHub Action wraps the CLI, comments aggregates, applies fork policy | M4 | 0001, 0005, 0006, 0008 |
-| FR-20 | Optimizer loop (DSPy/GEPA) as a demo/consumer, not as the gate | v0.3 | 0001 |
-| FR-21 | MCP server exposes aggregates only, with Thresholdout/Ladder query budget | v0.3 | 0001 |
+| FR-20 | Optimizer loop (DSPy/GEPA) as a demo/consumer, not as the gate | M6 | 0001 |
+| FR-21 | MCP server exposes aggregates only, with Thresholdout/Ladder query budget | M5 | 0001, 0009 |
 
 ## Non-functional requirements
 

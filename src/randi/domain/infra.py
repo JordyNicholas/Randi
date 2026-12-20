@@ -9,4 +9,5 @@ INFRA_MALFORMED_OUTPUT = "malformed_output"
 INFRA_ERROR = "infra_error"
 
 CACHE_SCHEMA_VERSION = 1
+BUDGET_SCHEMA_VERSION = 2
 TRUSTED_RUN_SOURCE = "trusted-run"

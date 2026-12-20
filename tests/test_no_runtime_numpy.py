@@ -96,3 +96,4 @@ def test_ports_define_v02_including_github_reporter() -> None:
     assert hasattr(ports, "HoldoutVault")
     assert hasattr(ports, "ResultCache")
     assert hasattr(ports, "GitHubReporter")
+    assert hasattr(ports, "BudgetLedger")
