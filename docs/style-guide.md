@@ -79,7 +79,7 @@ uv run python scripts/check_runtime_licenses.py
 
 ## Citations
 
-Every factual claim in docs needs an open source already verified in the design review, or a new source opened in that change. Never invent metrics, DeepEval fields, or papers. Unverified items stay listed as unverified (secret size / `neutral` check, HMAC shingle FPR, PyPI name).
+Every factual claim in docs needs an open source already verified in the design review, or a new source opened in that change. Never invent metrics, DeepEval fields, or papers. Unverified items stay listed with their status (secret size / `neutral` check — verified in M4; HMAC shingle FPR — synthetic-corpus calibrated, ADR 0011, not a universal guarantee; PyPI name).
 
 ## Security hygiene
 

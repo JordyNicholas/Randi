@@ -49,6 +49,8 @@ def test_fingerprint_writes_digests_without_source_text(
     loaded = VaultFingerprints.model_validate_json(raw)
     assert loaded.split_digests["holdout"]
     assert loaded.schema_version == 1
+    assert loaded.min_hits == 1
+    assert loaded.shingle_size == 5
 
 
 def test_fingerprint_missing_key_exits_two_without_echoing_secret(

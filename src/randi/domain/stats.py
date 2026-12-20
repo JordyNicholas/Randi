@@ -18,6 +18,18 @@ class BootstrapResult(NamedTuple):
     seed: int
 
 
+class WilsonInterval(NamedTuple):
+    """Two-sided Wilson score interval for a binomial proportion."""
+
+    low: float
+    high: float
+    z: float
+
+
+# Phi^{-1}(0.975); stdlib-only 95% Wilson interval (ADR 0004, ADR 0011).
+WILSON_Z_95 = 1.959963984540054
+
+
 def percentile(samples: Sequence[float], q: float) -> float:
     """Linear-interpolation percentile (NumPy `method="linear"`). `q` is in [0, 100]."""
     if not samples:
@@ -76,6 +88,38 @@ def paired_percentile_bootstrap(
     return BootstrapResult(
         delta=point, ci_low=lo, ci_high=hi, n_resamples=n_resamples, seed=seed
     )
+
+
+def wilson_score_interval(
+    successes: int,
+    n: int,
+    *,
+    z: float = WILSON_Z_95,
+) -> WilsonInterval:
+    """Two-sided Wilson score interval for ``successes / n``.
+
+    Uses only ``math``. ``n`` must be >= 1. Bounds are clamped to ``[0, 1]``.
+    """
+    if isinstance(successes, bool) or isinstance(n, bool):
+        raise ValueError("successes and n must be integers")
+    if successes < 0 or n < 1:
+        raise ValueError("successes must be >= 0 and n must be >= 1")
+    if successes > n:
+        raise ValueError("successes must be <= n")
+    if not math.isfinite(z) or z <= 0:
+        raise ValueError("z must be a positive finite number")
+    p = successes / n
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    center = (p + z2 / (2.0 * n)) / denom
+    margin = z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n) / denom
+    low = center - margin
+    high = center + margin
+    if low < 0.0:
+        low = 0.0
+    if high > 1.0:
+        high = 1.0
+    return WilsonInterval(low=low, high=high, z=z)
 
 
 def exact_mcnemar(b: int, c: int) -> float:

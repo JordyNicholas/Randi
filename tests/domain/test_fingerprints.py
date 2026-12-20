@@ -12,8 +12,10 @@ from pydantic import ValidationError
 
 from randi.domain.errors import ContractError
 from randi.domain.fingerprints import (
+    DEFAULT_MIN_HITS,
     VaultFingerprints,
     build_vault_fingerprints,
+    count_matching_shingles,
     digest_in_set,
     hex_digests_equal,
     hmac_shingle_digest,
@@ -80,6 +82,40 @@ def test_build_and_match_splits_without_storing_text() -> None:
     assert matched_splits(fps, KEY, VISIBLE_TEXT) == ("visible",)
     assert matched_splits(fps, KEY, "unrelated innocuous prose here") == ()
     assert digest_in_set(fps.split_digests["holdout"][0], fps.digest_set("holdout"))
+    assert fps.min_hits == DEFAULT_MIN_HITS
+    assert count_matching_shingles(fps, KEY, HOLDOUT_TEXT, "holdout") >= 1
+
+
+def test_min_hits_requires_multiple_distinct_shingles() -> None:
+    fps = build_vault_fingerprints(
+        (("holdout", HOLDOUT_TEXT),), KEY, shingle_size=3, min_hits=2
+    )
+    assert matched_splits(fps, KEY, HOLDOUT_TEXT) == ("holdout",)
+    one_shingle = "zxqv holdout ledger"
+    assert count_matching_shingles(fps, KEY, one_shingle, "holdout") == 1
+    assert matched_splits(fps, KEY, one_shingle) == ()
+    loosened = fps.model_copy(update={"min_hits": 1})
+    assert matched_splits(loosened, KEY, one_shingle) == ("holdout",)
+
+
+def test_load_without_min_hits_defaults_to_one(tmp_path: Path) -> None:
+    dest = tmp_path / "legacy.json"
+    dest.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "shingle_size": 5,
+                "split_digests": {
+                    "holdout": [],
+                    "canary": [],
+                    "visible": [],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = VaultFingerprints.load(dest)
+    assert loaded.min_hits == 1
 
 
 def test_save_and_load_roundtrip_rejects_raw_text_and_bad_paths(

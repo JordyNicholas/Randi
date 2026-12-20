@@ -45,7 +45,7 @@ Honesty decomposition:
 
 ## VaultFingerprints
 
-Per-vault keyed HMAC-SHA256 of normalized shingles. The inspector matches candidate text against fingerprints and never receives plaintext holdout ([ADR 0006](decisions/0006-change-inspector-and-security-controls.md)).
+Per-vault keyed HMAC-SHA256 of normalized shingles. The inspector matches candidate text against fingerprints and never receives plaintext holdout ([ADR 0006](decisions/0006-change-inspector-and-security-controls.md)). Default `(shingle_size, min_hits)` was calibrated on a synthetic corpus ([ADR 0011](decisions/0011-hmac-shingle-fpr-calibration.md)).
 
 ## Thresholdout / Ladder
 
@@ -61,4 +61,4 @@ Not enough evidence to APPROVE, and no BLOCK rule fired. CLI exit `10` by defaul
 
 ## Unverified items
 
-See [requirements.md](requirements.md): (1) Actions secret size (48 KB) and Check Run `neutral` — verified in M4; job exits are separate, (2) HMAC shingle false-positive rate, (3) PyPI name `randi`.
+See [requirements.md](requirements.md): (1) Actions secret size (48 KB) and Check Run `neutral` — verified in M4; job exits are separate, (2) HMAC shingle FPR — empirically calibrated on a synthetic corpus (ADR 0011), not a production-corpus guarantee, (3) PyPI name `randi`.

@@ -8,11 +8,13 @@ import pytest
 from tests.helpers import case_result
 
 from randi.domain.stats import (
+    WILSON_Z_95,
     abstention_and_confident_error_rates,
     exact_mcnemar,
     paired_percentile_bootstrap,
     pass_at_k,
     percentile,
+    wilson_score_interval,
 )
 
 
@@ -119,6 +121,30 @@ def test_honesty_rates_exclude_infra_and_count_confident_errors() -> None:
     abstention, confident_error = abstention_and_confident_error_rates(rows)
     assert abstention == pytest.approx(1 / 3)
     assert confident_error == pytest.approx(1 / 3)
+
+
+def test_wilson_score_interval_bounds_and_known_values() -> None:
+    zero = wilson_score_interval(0, 64)
+    assert zero.low == 0.0
+    expected_high = (WILSON_Z_95**2) / (64 + WILSON_Z_95**2)
+    assert zero.high == pytest.approx(expected_high)
+    assert zero.z == WILSON_Z_95
+    sure = wilson_score_interval(64, 64)
+    assert sure.high == 1.0
+    assert sure.low == pytest.approx(1.0 - expected_high)
+    mid = wilson_score_interval(50, 100)
+    assert mid.low < 0.5 < mid.high
+    wider = wilson_score_interval(5, 10)
+    assert wider.high - wider.low > mid.high - mid.low
+
+
+def test_wilson_score_interval_rejects_bad_inputs() -> None:
+    with pytest.raises(ValueError):
+        wilson_score_interval(0, 0)
+    with pytest.raises(ValueError):
+        wilson_score_interval(2, 1)
+    with pytest.raises(ValueError):
+        wilson_score_interval(True, 10)  # type: ignore[arg-type]
 
 
 def test_honesty_rates_none_when_only_infra() -> None:

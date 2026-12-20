@@ -120,16 +120,32 @@ dependencies of Randi):
 4. Hand the chosen artifact to `randi run` / `randi compare`. Promotion is
    Randi's `GateReport`, not the optimizer's visible score.
 
-Optional `randi run` on this demo's vault (trusted, `shell=False` argv):
+Optional `randi run` on this demo's vault (trusted, `shell=False` argv).
+`randi run` executes each command in a **temp cwd**, so interpreter, script,
+vault, config, and fixture paths must be **absolute** or the job returns
+`INCONCLUSIVE` / exit `10`:
 
 ```bash
 uv run randi run \
-  --vault examples/optimizer_demo/holdout_vault.jsonl \
-  --baseline "python examples/optimizer_demo/extract.py examples/optimizer_demo/configs/baseline.json" \
-  --candidate "python examples/optimizer_demo/extract.py examples/optimizer_demo/configs/generalize.json" \
-  --config examples/optimizer_demo/gate.toml \
+  --vault "$PWD/examples/optimizer_demo/holdout_vault.jsonl" \
+  --baseline "$PWD/.venv/bin/python $PWD/examples/optimizer_demo/extract.py $PWD/examples/optimizer_demo/configs/baseline.json" \
+  --candidate "$PWD/.venv/bin/python $PWD/examples/optimizer_demo/extract.py $PWD/examples/optimizer_demo/configs/generalize.json" \
+  --config "$PWD/examples/optimizer_demo/gate.toml" \
   --query-state /tmp/randi-opt-queries.sqlite
 ```
+
+### Honesty: gate inputs and the in-process trust boundary
+
+The generalize/overfit trajectories in this tutorial do **not** execute
+`randi run` on `holdout_vault.jsonl`. `run_demo.py` materializes baseline and
+candidate JSONL with `build_demo.eval_rows` (operator-side fixtures) and then
+calls `randi compare`. The optional `randi run` block above is a separate
+trusted-path illustration.
+
+The untrusted/operator trust boundary in the demo is **in-process by
+convention**: `search.py` never receives the vault path or holdout score, and
+static tests (`tests/test_optimizer_demo.py`) check untrusted source text only.
+There is no OS-level sandbox between `run_demo.py` and `search.py`.
 
 MCP `--holdout-score` is one aggregate bound at process start ([ADR 0009](../decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).
 A production DSPy loop that evaluates many candidates either starts a new MCP

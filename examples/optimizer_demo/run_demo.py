@@ -11,14 +11,14 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Literal, cast
+from typing import IO, Literal, cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from examples.optimizer_demo.build_demo import eval_rows, write_jsonl
-from examples.optimizer_demo.mcp_client import StdioMcpClient
+from examples.optimizer_demo.mcp_client import McpClientError, StdioMcpClient
 from examples.optimizer_demo.search import SearchOutcome, load_visible, search
 
 ROOT = Path(__file__).resolve().parent
@@ -35,8 +35,13 @@ def start_mcp(
     mechanism: str = "thresholdout",
     threshold: float = 0.05,
     sigma: float = 0.0,
+    stderr: int | IO[bytes] = subprocess.DEVNULL,
 ) -> subprocess.Popen[bytes]:
-    """Operator helper: bind holdout on argv. The search loop never sees this."""
+    """Operator helper: bind holdout on argv. The search loop never sees this.
+
+    stderr is never ``PIPE``. An undrained stderr pipe can deadlock the child
+    once the OS buffer fills. Callers pass ``DEVNULL`` or a file.
+    """
     argv: list[str] = [
         sys.executable,
         "-m",
@@ -63,7 +68,7 @@ def start_mcp(
         argv,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=stderr,
         shell=False,
     )
 
@@ -77,13 +82,19 @@ def run_trajectory(
 ) -> dict[str, object]:
     visible = load_visible(ROOT / "visible.jsonl")
     budget_db = tmp / f"{trajectory}-budget.sqlite"
-    proc = start_mcp(
-        budget_db=budget_db,
-        holdout_score=HOLDOUT_SCORE[trajectory],
-        max_budget=max_budget,
-        threshold=0.05,
-        sigma=0.0,
-    )
+    stderr_path = tmp / f"{trajectory}-mcp.stderr"
+    stderr_handle = stderr_path.open("wb")
+    try:
+        proc = start_mcp(
+            budget_db=budget_db,
+            holdout_score=HOLDOUT_SCORE[trajectory],
+            max_budget=max_budget,
+            threshold=0.05,
+            sigma=0.0,
+            stderr=stderr_handle,
+        )
+    finally:
+        stderr_handle.close()
     try:
         client = StdioMcpClient(proc)
         client.initialize()
@@ -94,8 +105,7 @@ def run_trajectory(
             hammer_queries=hammer_queries,
         )
     finally:
-        proc.kill()
-        proc.wait(timeout=5)
+        _kill(proc)
     candidate_path = tmp / f"{trajectory}-candidate.jsonl"
     write_jsonl(
         candidate_path,
@@ -180,9 +190,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Directory for the operator-bound MCP budget SQLite file",
     )
     args = parser.parse_args(argv)
-    tmp = Path(args.tmp)
+    tmp = Path(args.tmp).expanduser().resolve()
     tmp.mkdir(parents=True, exist_ok=True)
-    result = run_trajectory(cast(Trajectory, args.trajectory), tmp=tmp)
+    try:
+        result = run_trajectory(cast(Trajectory, args.trajectory), tmp=tmp)
+    except McpClientError:
+        json.dump({"error": "mcp client failed"}, sys.stdout, indent=2, sort_keys=True)
+        sys.stdout.write("\n")
+        return 2
     json.dump(result, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
     decision = cast(dict[str, object], result["gate"]).get("decision")
@@ -191,6 +206,11 @@ def main(argv: list[str] | None = None) -> int:
     if decision == "INCONCLUSIVE":
         return 10
     return 20
+
+
+def _kill(proc: subprocess.Popen[bytes]) -> None:
+    proc.kill()
+    proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

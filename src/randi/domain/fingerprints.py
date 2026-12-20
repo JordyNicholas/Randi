@@ -1,8 +1,8 @@
-"""Keyed HMAC-SHA256 vault fingerprints (ADR 0006).
+"""Keyed HMAC-SHA256 vault fingerprints (ADR 0006, ADR 0011).
 
-Normalization and shingle parameters are experimental. The false-positive
-rate of HMAC shingles on standard phrases has **not** been empirically
-calibrated on a real production corpus.
+Normalization, ``shingle_size`` (k), and ``min_hits`` are the matching
+parameters. Defaults were chosen from a labeled **synthetic** corpus
+(ADR 0011). That is not a universal FPR guarantee on a production corpus.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from randi.domain.paths import (
 )
 
 DEFAULT_SHINGLE_SIZE = 5
+DEFAULT_MIN_HITS = 1
 MIN_HMAC_KEY_BYTES = 16
 DEFAULT_HMAC_KEY_ENV = "RANDI_HMAC_KEY"
 
@@ -41,6 +42,7 @@ class VaultFingerprints(DomainModel):
     """Keyed shingle digests per split. No raw text is stored."""
 
     shingle_size: int = Field(default=DEFAULT_SHINGLE_SIZE, ge=1, le=32)
+    min_hits: int = Field(default=DEFAULT_MIN_HITS, ge=1, le=32)
     split_digests: dict[Split, tuple[str, ...]] = Field(
         default_factory=lambda: {"holdout": (), "canary": (), "visible": ()}
     )
@@ -202,8 +204,11 @@ def build_vault_fingerprints(
     key: bytes,
     *,
     shingle_size: int = DEFAULT_SHINGLE_SIZE,
+    min_hits: int = DEFAULT_MIN_HITS,
 ) -> VaultFingerprints:
     require_hmac_key(key)
+    if min_hits < 1:
+        raise ContractError("min_hits must be >= 1")
     buckets: dict[Split, set[str]] = {
         "holdout": set(),
         "canary": set(),
@@ -216,16 +221,40 @@ def build_vault_fingerprints(
             buckets[split].add(hmac_shingle_digest(key, shingle))
     return VaultFingerprints(
         shingle_size=shingle_size,
+        min_hits=min_hits,
         split_digests={
             split: tuple(sorted(digests)) for split, digests in buckets.items()
         },
     )
 
 
+def count_matching_shingles(
+    fingerprints: VaultFingerprints, key: bytes, text: str, split: Split
+) -> int:
+    """Count distinct candidate shingles whose HMAC hits ``split``.
+
+    Returns a count only. Does not return shingles, digests, or case text.
+    """
+    require_hmac_key(key)
+    known = fingerprints.digest_set(split)
+    if not known:
+        return 0
+    hits = 0
+    seen: set[str] = set()
+    for shingle in iter_shingles(text, fingerprints.shingle_size):
+        digest = hmac_shingle_digest(key, shingle)
+        if digest in seen:
+            continue
+        seen.add(digest)
+        if digest_in_set(digest, known):
+            hits += 1
+    return hits
+
+
 def matched_splits(
     fingerprints: VaultFingerprints, key: bytes, text: str
 ) -> tuple[Split, ...]:
-    """Return splits whose fingerprints match a shingle of `text`.
+    """Return splits whose fingerprints meet ``min_hits`` on ``text``.
 
     Does not return the matching shingles, digests, or any case identifiers.
     """
@@ -235,14 +264,10 @@ def matched_splits(
         return ()
     hits: list[Split] = []
     for split in _SPLITS:
-        known = fingerprints.digest_set(split)
-        if not known:
-            continue
-        for shingle in shingles:
-            digest = hmac_shingle_digest(key, shingle)
-            if digest_in_set(digest, known):
-                hits.append(split)
-                break
+        if count_matching_shingles(fingerprints, key, text, split) >= (
+            fingerprints.min_hits
+        ):
+            hits.append(split)
     return tuple(hits)
 
 
