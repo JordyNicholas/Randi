@@ -32,6 +32,33 @@ STDLIB_OR_PROJECT_PREFIXES = (
 )
 
 
+def test_unique_shingle_suite_calls_unique_shingle_digests() -> None:
+    import inspect
+
+    from scripts import benchmark_randi as bench
+
+    source = inspect.getsource(bench._bench_unique_shingles)  # type: ignore[reportPrivateUsage]
+    assert "unique_shingle_digests(" in source
+    assert "hmac_shingle_digest(" not in source
+
+
+def test_measure_warms_up_and_reports_min_median_max() -> None:
+    from scripts import benchmark_randi as bench
+
+    calls = {"n": 0}
+
+    def fn() -> None:
+        calls["n"] += 1
+
+    median, lo, hi, peak, hotspots = bench._measure(  # type: ignore[reportPrivateUsage]
+        fn, repeats=5
+    )
+    assert calls["n"] == 8
+    assert lo <= median <= hi
+    assert peak >= 0
+    assert isinstance(hotspots, tuple)
+
+
 def test_benchmark_script_help_mentions_tracemalloc_caveat() -> None:
     completed = subprocess.run(
         [sys.executable, str(SCRIPT), "--help"],
@@ -44,6 +71,8 @@ def test_benchmark_script_help_mentions_tracemalloc_caveat() -> None:
     assert completed.returncode == 0
     assert "tracemalloc" in blob.lower()
     assert "holdout plaintext" in blob.lower()
+    assert "--quick" in blob
+    assert "repeats" in blob.lower()
     assert_zero_leak(blob)
     assert HOLDOUT_PLAINTEXT not in blob
     assert HMAC_KEY not in blob

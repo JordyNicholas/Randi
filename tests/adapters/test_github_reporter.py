@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
 from collections.abc import Mapping
@@ -17,11 +18,13 @@ from randi.adapters.github_reporter import (
     GitHubHttpResponse,
     GitHubReporter,
     HttpsOnlyRedirect,
+    UrllibGitHubTransport,
     check_run_conclusion,
     next_https_link,
     require_same_origin,
     url_origin,
     validate_api_base,
+    validate_request_url,
 )
 from randi.domain.errors import ContractError
 from randi.domain.evaluator import evaluate
@@ -395,3 +398,279 @@ def test_rejects_cross_origin_pagination_link() -> None:
     )
     assert next_url is not None
     require_same_origin(next_url, origin)
+
+
+def test_next_https_link_handles_empty_malformed_and_unquoted_rel() -> None:
+    origin = url_origin("https://api.github.com")
+    assert next_https_link(None, origin=origin) is None
+    assert next_https_link("", origin=origin) is None
+    assert next_https_link("rel=next without-brackets", origin=origin) is None
+    unquoted = "<https://api.github.com/page/2>; rel=next"
+    assert next_https_link(unquoted, origin=origin) == "https://api.github.com/page/2"
+
+
+def test_validate_api_base_and_request_url_reject_query_and_http() -> None:
+    with pytest.raises(ContractError, match="query or fragment"):
+        validate_api_base("https://api.github.com/v3?token=1")
+    with pytest.raises(ContractError, match="query or fragment"):
+        validate_api_base("https://api.github.com/v3#frag")
+    with pytest.raises(ContractError, match="invalid"):
+        validate_api_base("https://")
+    with pytest.raises(ContractError, match="HTTPS"):
+        validate_request_url("http://api.github.com/repos/o/r")
+    with pytest.raises(ContractError, match="credentials"):
+        validate_request_url("https://user:pass@api.github.com/repos/o/r")
+    with pytest.raises(ContractError, match="invalid"):
+        validate_request_url("https://")
+
+
+def test_url_origin_defaults_https_and_http_ports() -> None:
+    assert url_origin("https://api.github.com/path") == ("https", "api.github.com", 443)
+    assert url_origin("http://example.test/path") == ("http", "example.test", 80)
+    assert url_origin("ftp://files.test/a")[2] == -1
+
+
+def test_sticky_comment_requires_pr_number_and_repo() -> None:
+    reporter = GitHubReporter(token=TOKEN, repository="JordyNicholas/Randi")
+    with pytest.raises(ContractError, match="pull request number"):
+        reporter.upsert_sticky_comment(sample_gate_report())
+    missing_repo = GitHubReporter(token=TOKEN, pr_number=1, sticky_comment=True)
+    with pytest.raises(ContractError, match="repository"):
+        missing_repo.upsert_sticky_comment(sample_gate_report())
+
+
+def test_write_summary_requires_path_and_maps_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ContractError, match="not configured"):
+        GitHubReporter().write_summary(sample_gate_report())
+    path = tmp_path / "missing-dir" / "summary.md"
+    reporter = GitHubReporter(summary_path=path)
+    with pytest.raises(ContractError, match="cannot write"):
+        reporter.write_summary(sample_gate_report())
+
+
+def test_check_run_requires_head_sha() -> None:
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        check_run=False,
+    )
+    with pytest.raises(ContractError, match="head SHA"):
+        reporter.create_check_run(sample_gate_report())
+
+
+def test_comment_listing_exceeds_page_limit() -> None:
+    pages = [
+        GitHubHttpResponse(
+            status=200,
+            body=b"[]",
+            headers={
+                "Link": (
+                    "<https://api.github.com/repos/o/r/issues/1/comments"
+                    '?page=2>; rel="next"'
+                )
+            },
+        )
+        for _ in range(11)
+    ]
+    http = FakeHttp(pages)
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=1,
+        http=http,
+        sticky_comment=True,
+    )
+    with pytest.raises(ContractError, match="page limit"):
+        reporter.upsert_sticky_comment(sample_gate_report())
+
+
+def test_list_comments_rejects_non_list_payload() -> None:
+    http = FakeHttp([GitHubHttpResponse(status=200, body=b'{"not":"a-list"}')])
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=1,
+        http=http,
+        sticky_comment=True,
+    )
+    with pytest.raises(ContractError, match="invalid"):
+        reporter.upsert_sticky_comment(sample_gate_report())
+
+
+def test_request_timeout_and_oserror_are_content_free() -> None:
+    class BoomHttp:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def request(
+            self,
+            method: str,
+            url: str,
+            headers: Mapping[str, str],
+            body: bytes | None,
+            timeout: float,
+        ) -> GitHubHttpResponse:
+            del method, url, headers, body, timeout
+            raise self._exc
+
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=1,
+        http=BoomHttp(TimeoutError("slow")),
+        sticky_comment=True,
+    )
+    with pytest.raises(ContractError, match="timed out") as timed:
+        reporter.upsert_sticky_comment(sample_gate_report())
+    assert TOKEN not in str(timed.value)
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=1,
+        http=BoomHttp(OSError("network")),
+        sticky_comment=True,
+    )
+    with pytest.raises(ContractError, match="failed") as failed:
+        reporter.upsert_sticky_comment(sample_gate_report())
+    assert TOKEN not in str(failed.value)
+    assert "network" not in str(failed.value)
+
+
+def test_rejects_non_positive_pr_number() -> None:
+    with pytest.raises(ContractError, match="positive integer"):
+        GitHubReporter(pr_number=0)
+
+
+def test_sticky_author_accepts_bot_login_suffix() -> None:
+    existing = json.dumps(
+        [
+            {
+                "id": 44,
+                "body": f"{STICKY_MARKER}\nold",
+                "user": {"type": "User", "login": "randi-gate[bot]"},
+            }
+        ]
+    ).encode("utf-8")
+    http = FakeHttp(
+        [
+            GitHubHttpResponse(status=200, body=existing),
+            GitHubHttpResponse(status=200, body=b'{"id": 44}'),
+        ]
+    )
+    GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=7,
+        http=http,
+        sticky_comment=True,
+    ).upsert_sticky_comment(sample_gate_report())
+    assert http.calls[1][0] == "PATCH"
+    assert http.calls[1][1].endswith("/issues/comments/44")
+
+
+def test_urllib_transport_success_http_error_and_urlerror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.error
+    import urllib.request
+    from email.message import EmailMessage
+
+    class FakeRaw:
+        status = 201
+        headers: Mapping[str, str] = {"Content-Type": "application/json"}
+
+        def read(self) -> bytes:
+            return b'{"ok":true}'
+
+        def __enter__(self) -> FakeRaw:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    class OkOpener:
+        def open(self, request: object, timeout: float) -> FakeRaw:
+            del request, timeout
+            return FakeRaw()
+
+    def ok_opener(*_args: object) -> OkOpener:
+        return OkOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", ok_opener)
+    transport = UrllibGitHubTransport()
+    ok = transport.request("GET", "https://api.github.com/repos/o/r", {}, None, 1.0)
+    assert ok.status == 201
+    assert ok.body == b'{"ok":true}'
+
+    class HttpErrOpener:
+        def open(self, request: object, timeout: float) -> FakeRaw:
+            del request, timeout
+            headers = EmailMessage()
+            headers["X-GitHub"] = "error"
+            raise urllib.error.HTTPError(
+                "https://api.github.com/repos/o/r",
+                502,
+                "Bad Gateway",
+                headers,
+                io.BytesIO(b"bad-gateway"),
+            )
+
+    def http_err_opener(*_args: object) -> HttpErrOpener:
+        return HttpErrOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", http_err_opener)
+    failed = transport.request("GET", "https://api.github.com/repos/o/r", {}, None, 1.0)
+    assert failed.status == 502
+
+    class UrlErrOpener:
+        def open(self, request: object, timeout: float) -> FakeRaw:
+            del request, timeout
+            raise urllib.error.URLError("dns")
+
+    def url_err_opener(*_args: object) -> UrlErrOpener:
+        return UrlErrOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", url_err_opener)
+    with pytest.raises(ContractError, match="failed") as exc_info:
+        transport.request("GET", "https://api.github.com/repos/o/r", {}, None, 1.0)
+    assert "dns" not in str(exc_info.value)
+
+    class TimeoutOpener:
+        def open(self, request: object, timeout: float) -> FakeRaw:
+            del request, timeout
+            raise TimeoutError("slow")
+
+    def timeout_opener(*_args: object) -> TimeoutOpener:
+        return TimeoutOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", timeout_opener)
+    with pytest.raises(ContractError, match="timed out"):
+        transport.request("GET", "https://api.github.com/repos/o/r", {}, None, 1.0)
+
+
+def test_https_redirect_stays_on_origin() -> None:
+    handler = HttpsOnlyRedirect()
+    req = Request("https://api.github.com/repos/o/r")
+    redirected = handler.redirect_request(
+        req,
+        None,
+        302,
+        "Found",
+        HTTPMessage(),
+        "https://api.github.com/repos/o/r/comments",
+    )
+    assert redirected is not None
+    assert redirected.full_url == "https://api.github.com/repos/o/r/comments"
+
+
+def test_render_appends_trailing_newline() -> None:
+    md = GitHubReporter().render(sample_gate_report())
+    assert md.endswith("\n")
+
+
+def test_publish_writes_summary_when_configured(tmp_path: Path) -> None:
+    path = tmp_path / "summary.md"
+    GitHubReporter(summary_path=path).publish(sample_gate_report())
+    assert STICKY_MARKER in path.read_text(encoding="utf-8")

@@ -5,11 +5,16 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
 from randi.domain.errors import ContractError
 
 MAX_INPUT_BYTES = 8 * 1024 * 1024
 MAX_TOKENS_PER_TEXT = 20_000
+
+
+class _BinaryReadable(Protocol):
+    def read(self, size: int | None = -1, /) -> bytes: ...
 
 
 def is_repo_relative(path: str) -> bool:
@@ -64,8 +69,15 @@ def read_text_limited(
     Opens the path once, checks ``S_ISREG`` on the fd (rejecting FIFOs and
     other special files), and reads at most ``max_bytes + 1`` bytes so a
     growing file cannot exceed the cap (TOCTOU). ``O_NONBLOCK`` avoids
-    blocking forever on a FIFO. This is Python-heap bounded; it is not a
-    process RSS limit.
+    blocking forever on a FIFO. Bytes are assembled in a loop until EOF or
+    the cap, so a short ``read`` under ``O_NONBLOCK`` on special filesystems
+    cannot silently truncate a valid file. This is Python-heap bounded; it
+    is not a process RSS limit.
+
+    Symlinks are intentionally followed (no ``O_NOFOLLOW``): legitimate
+    workspaces and fixtures may symlink configs or inputs. ``S_ISREG`` on
+    the opened fd and the ``max_bytes`` cap still enforce a regular file
+    and a size bound after the follow.
     """
     validate_fs_path(path)
     flags = os.O_RDONLY
@@ -80,7 +92,7 @@ def read_text_limited(
             raise ContractError(f"{what} is not a regular file")
         with os.fdopen(fd, "rb", closefd=True) as handle:
             fd = -1
-            data = handle.read(max_bytes + 1)
+            data = _read_until_eof_or_cap(handle, max_bytes)
     except ContractError:
         if fd >= 0:
             os.close(fd)
@@ -97,3 +109,18 @@ def read_text_limited(
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ContractError(f"{what} is not valid UTF-8") from exc
+
+
+def _read_until_eof_or_cap(handle: _BinaryReadable, max_bytes: int) -> bytes:
+    """Assemble short reads up to ``max_bytes + 1`` bytes or EOF."""
+    limit = max_bytes + 1
+    chunks: list[bytes] = []
+    got = 0
+    while got < limit:
+        remaining = limit - got
+        piece = handle.read(remaining)
+        if not piece:
+            break
+        chunks.append(piece)
+        got += len(piece)
+    return b"".join(chunks)

@@ -163,8 +163,10 @@ def test_truncated_wal_fails_closed_or_reopens_consistently(tmp_path: Path) -> N
         wal = Path(str(path) + "-wal")
         assert wal.is_file()
         payload = wal.read_bytes()
-        if len(payload) > 8:
-            wal.write_bytes(payload[:8])
+        assert len(payload) > 8, "WAL too small to inject a truncated header"
+        # Overwriting a live -wal file is a deliberate fault-injection
+        # simulation. It is not a claim about OS crash or fsync semantics.
+        wal.write_bytes(payload[:8])
         try:
             snap = SqliteBudgetLedger(
                 path, max_budget=3, mechanism=MechanismKind.THRESHOLDOUT
@@ -234,6 +236,30 @@ def _busy_snapshots(db: str, max_budget: int, ready_path: str) -> None:
         ledger.snapshot()
 
 
+def _busy_writes(db: str, max_budget: int, ready_path: str) -> None:
+    ledger = SqliteBudgetLedger(
+        Path(db),
+        max_budget=max_budget,
+        mechanism=MechanismKind.THRESHOLDOUT,
+    )
+    params = ThresholdoutParams(threshold=0.0, sigma=0.0)
+    noise = SeededNoise(seed=1)
+    signaled = False
+    while True:
+        with contextlib.suppress(QueryBudgetExceeded):
+            submit_adaptive_query(
+                ledger=ledger,
+                visible_score=0.99,
+                holdout_score=0.01,
+                thresholdout=params,
+                ladder=None,
+                noise=noise,
+            )
+        if not signaled:
+            Path(ready_path).write_text("ready", encoding="utf-8")
+            signaled = True
+
+
 def test_sigkill_worker_then_reopen_budget_is_consistent(tmp_path: Path) -> None:
     db = tmp_path / "budget.sqlite"
     budget = 4
@@ -259,6 +285,36 @@ def test_sigkill_worker_then_reopen_budget_is_consistent(tmp_path: Path) -> None
     ).snapshot()
     assert snap.remaining + snap.consumed == budget
     assert 0 <= snap.remaining <= budget
+
+
+def test_sigkill_during_active_write_then_reopen_budget_is_consistent(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "budget.sqlite"
+    budget = 16
+    SqliteBudgetLedger(db, max_budget=budget, mechanism=MechanismKind.THRESHOLDOUT)
+    ready = tmp_path / "ready"
+    proc = Process(target=_busy_writes, args=(str(db), budget, str(ready)))
+    proc.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.is_file() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ready.is_file(), "worker never reached an active write transaction"
+        pid = proc.pid
+        assert pid is not None
+        os.kill(pid, signal.SIGKILL)
+        proc.join(timeout=10)
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=5)
+    snap = SqliteBudgetLedger(
+        db, max_budget=budget, mechanism=MechanismKind.THRESHOLDOUT
+    ).snapshot()
+    assert snap.remaining + snap.consumed == budget
+    assert 0 <= snap.remaining <= budget
+    assert 0 <= snap.consumed <= budget
 
 
 def test_sigterm_mcp_server_leaves_budget_consistent(tmp_path: Path) -> None:
@@ -355,16 +411,28 @@ def test_mcp_client_abrupt_stdout_eof() -> None:
             proc.wait(timeout=5)
 
 
-def test_mcp_client_broken_pipe_on_stdin() -> None:
+def test_mcp_client_broken_pipe_on_stdin(tmp_path: Path) -> None:
+    ready = tmp_path / "stdio-closed"
+    script = (
+        "import sys\n"
+        "sys.stdin.close()\n"
+        "sys.stdout.close()\n"
+        f"open({str(ready)!r}, 'w', encoding='utf-8').write('ready')\n"
+        "import time\n"
+        "time.sleep(30)\n"
+    )
     proc = subprocess.Popen(
-        [sys.executable, "-c", "import sys; sys.stdin.close(); sys.stdout.close()"],
+        [sys.executable, "-c", script],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         shell=False,
     )
     try:
-        time.sleep(0.2)
+        deadline = time.monotonic() + 10
+        while not ready.is_file() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ready.is_file(), "child never closed stdio"
         client = StdioMcpClient(proc, timeout_seconds=2.0)
         try:
             with pytest.raises(McpClientError):

@@ -7,6 +7,7 @@ score. This script binds them as the trusted operator would.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import subprocess
 import sys
@@ -97,6 +98,7 @@ def run_trajectory(
         )
     finally:
         stderr_handle.close()
+    client: StdioMcpClient | None = None
     try:
         client = StdioMcpClient(proc)
         client.initialize()
@@ -107,7 +109,10 @@ def run_trajectory(
             hammer_queries=hammer_queries,
         )
     finally:
-        _kill(proc)
+        if client is not None:
+            client.close()
+        else:
+            _kill(proc)
     candidate_path = tmp / f"{trajectory}-candidate.jsonl"
     write_jsonl(
         candidate_path,
@@ -222,8 +227,16 @@ def _stderr_for_child(stderr: object) -> int | IO[bytes]:
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
-    proc.kill()
-    proc.wait(timeout=5)
+    for stream in (proc.stdin, proc.stdout):
+        if stream is None:
+            continue
+        with contextlib.suppress(BrokenPipeError, OSError):
+            stream.close()
+    if proc.poll() is None:
+        with contextlib.suppress(ProcessLookupError, OSError):
+            proc.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+        proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

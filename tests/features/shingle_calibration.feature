@@ -20,3 +20,14 @@ Feature: HMAC shingle FPR calibration
     Then the two sweep reports are identical
     And the reports contain no holdout plaintext
     And the reports contain no HMAC digests
+
+  Scenario Outline: Supplementary variation selectors cannot evade shingle matching
+    Given calibrated vault fingerprints from the synthetic holdout
+    When the inspector inspects a holdout copy with variation selector <codepoint>
+    Then there is a VAULT_FINGERPRINT block finding
+    And inspector findings contain no holdout plaintext
+
+    Examples:
+      | codepoint |
+      | U+E0100   |
+      | U+E01EF   |

@@ -35,6 +35,8 @@ INVISIBLE_NON_CF = (
     "\u034f",
     "\ufe0e",
     "\ufe0f",
+    "\U000e0100",
+    "\U000e01ef",
 )
 _DECISION_RANK: dict[Decision, int] = {
     "APPROVE": 0,

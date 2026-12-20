@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ast
+import gc
 import json
 import os
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import IO, cast
 
@@ -142,6 +144,33 @@ def test_relative_tmp_from_outside_working_directory(tmp_path: Path) -> None:
     assert gate["decision"] == "APPROVE"
     assert (outside / "rel-tmp" / "generalize-candidate.jsonl").is_file()
     assert HOLDOUT_PHRASE not in completed.stdout
+
+
+def test_run_trajectory_closes_mcp_stdio_pipes(tmp_path: Path) -> None:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        run_trajectory("generalize", tmp=tmp_path, max_budget=2)
+        gc.collect()
+    leftover = [
+        warning
+        for warning in caught
+        if issubclass(warning.category, ResourceWarning)
+        and "unclosed file" in str(warning.message)
+    ]
+    assert leftover == []
+
+
+def test_run_trajectory_kills_mcp_if_client_init_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> StdioMcpClient:
+        raise RuntimeError("no client")
+
+    monkeypatch.setattr("examples.optimizer_demo.run_demo.StdioMcpClient", boom)
+    with pytest.raises(RuntimeError, match="no client"):
+        run_trajectory("generalize", tmp=tmp_path, max_budget=2)
+    stderr_path = tmp_path / "generalize-mcp.stderr"
+    assert stderr_path.is_file()
 
 
 def test_start_mcp_does_not_pipe_stderr(
@@ -437,6 +466,78 @@ def test_mcp_client_rejects_oversized_frame_with_newline() -> None:
     try:
         with pytest.raises(McpClientError, match="frame"):
             _read_one_frame(client)
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_read_line_crlf_split_across_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chunks = [b'{"jsonrpc":"2.0","id":1,"result":{}}\r', b"\n"]
+
+    def fake_read(_fd: int, _n: int) -> bytes:
+        if not chunks:
+            return b""
+        return chunks.pop(0)
+
+    def fake_select(
+        rlist: list[int],
+        _w: list[int],
+        _x: list[int],
+        _t: float | None,
+    ) -> tuple[list[int], list[int], list[int]]:
+        return (rlist, [], [])
+
+    monkeypatch.setattr("examples.optimizer_demo.mcp_client.os.read", fake_read)
+    monkeypatch.setattr(
+        "examples.optimizer_demo.mcp_client.select.select",
+        fake_select,
+    )
+    client, stdin, stdout = _client_with_stdout(b"", max_line_bytes=1024)
+    try:
+        line = _read_one_frame(client)
+        assert line == b'{"jsonrpc":"2.0","id":1,"result":{}}'
+        assert b"\r" not in line
+        assert b"\n" not in line
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_read_line_preserves_leftover_bytes_from_multi_frame_chunk() -> None:
+    first = b'{"jsonrpc":"2.0","id":1,"result":{"n":1}}'
+    second = b'{"jsonrpc":"2.0","id":2,"result":{"n":2}}'
+    payload = first + b"\n" + second + b"\n"
+    client, stdin, stdout = _client_with_stdout(payload, max_line_bytes=1024)
+    try:
+        assert _read_one_frame(client) == first
+        assert client._buf.startswith(second)  # type: ignore[reportPrivateUsage]
+        assert _read_one_frame(client) == second
+        assert client._buf == b""  # type: ignore[reportPrivateUsage]
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_read_line_accepts_exact_cap_and_rejects_cap_plus_one() -> None:
+    cap = 64
+    exact = b"x" * cap + b"\n"
+    client, stdin, stdout = _client_with_stdout(exact, max_line_bytes=cap)
+    try:
+        assert _read_one_frame(client) == b"x" * cap
+    finally:
+        stdin.close()
+        stdout.close()
+    too_big = b"y" * (cap + 1) + b"\n"
+    client, stdin, stdout = _client_with_stdout(too_big, max_line_bytes=cap)
+    try:
+        with pytest.raises(McpClientError, match="frame") as exc_info:
+            _read_one_frame(client)
+        message = str(exc_info.value)
+        assert "yyyy" not in message
+        assert too_big.decode("ascii") not in message
+        assert "Traceback" not in message
     finally:
         stdin.close()
         stdout.close()

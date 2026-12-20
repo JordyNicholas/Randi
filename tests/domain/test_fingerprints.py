@@ -306,6 +306,8 @@ _INVISIBLE_NON_CF = (
     "\u034f",  # COMBINING GRAPHEME JOINER (Mn)
     "\ufe0e",  # VARIATION SELECTOR-15 (Mn)
     "\ufe0f",  # VARIATION SELECTOR-16 (Mn)
+    "\U000e0100",  # VARIATION SELECTOR-17 (Mn, supplementary)
+    "\U000e01ef",  # VARIATION SELECTOR-256 (Mn, supplementary)
 )
 
 

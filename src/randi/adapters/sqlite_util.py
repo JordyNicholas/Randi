@@ -16,7 +16,7 @@ def open_sqlite(path: Path, *, what: str) -> Generator[sqlite3.Connection]:
         conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     except sqlite3.Error as exc:
         raise ContractError(f"cannot open {what}") from exc
-    with contextlib.closing(conn):
+    try:
         try:
             _ensure_wal(conn)
         except sqlite3.Error as exc:
@@ -25,6 +25,9 @@ def open_sqlite(path: Path, *, what: str) -> Generator[sqlite3.Connection]:
             yield conn
         except sqlite3.Error as exc:
             raise ContractError(f"cannot use {what}") from exc
+    finally:
+        with contextlib.suppress(sqlite3.Error):
+            conn.close()
 
 
 def _ensure_wal(conn: sqlite3.Connection) -> None:

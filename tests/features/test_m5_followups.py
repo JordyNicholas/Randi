@@ -106,9 +106,11 @@ def overlong_then_init(world: World) -> None:
 def tamper_schema(world: World) -> None:
     assert world.ledger_path is not None
     conn = sqlite3.connect(world.ledger_path)
-    conn.execute("UPDATE budget_state SET schema_version = 99 WHERE id = 1")
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("UPDATE budget_state SET schema_version = 99 WHERE id = 1")
+        conn.commit()
+    finally:
+        conn.close()
     try:
         SqliteBudgetLedger(
             world.ledger_path,

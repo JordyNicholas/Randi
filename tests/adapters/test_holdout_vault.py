@@ -129,9 +129,11 @@ def test_missing_query_state_row_fails_closed(tmp_path: Path) -> None:
     state = tmp_path / "state.sqlite"
     vault = JsonlHoldoutVault(vault_path, state)
     conn = sqlite3.connect(state)
-    conn.execute("DELETE FROM query_state")
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("DELETE FROM query_state")
+        conn.commit()
+    finally:
+        conn.close()
     with pytest.raises(ContractError, match="missing"):
         vault.query_count()
     with pytest.raises(ContractError, match="missing"):
@@ -145,9 +147,11 @@ def test_dropped_query_state_table_maps_to_contract_error(tmp_path: Path) -> Non
     state = tmp_path / "state.sqlite"
     vault = JsonlHoldoutVault(vault_path, state)
     conn = sqlite3.connect(state)
-    conn.execute("DROP TABLE query_state")
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("DROP TABLE query_state")
+        conn.commit()
+    finally:
+        conn.close()
     with pytest.raises(ContractError, match="cannot read"):
         vault.query_count()
     with pytest.raises(ContractError, match="cannot update"):

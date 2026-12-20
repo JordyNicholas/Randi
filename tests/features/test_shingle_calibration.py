@@ -13,7 +13,7 @@ from examples.shingle_calibration.corpus import (
     leak_needles,
 )
 from examples.shingle_calibration.sweep import CalibrationReport, run_calibration
-from pytest_bdd import given, scenarios, then, when
+from pytest_bdd import given, parsers, scenarios, then, when
 
 from randi.adapters.inspector import DiffInspector
 from randi.domain.fingerprints import (
@@ -68,6 +68,17 @@ def inspect_boilerplate(world: World) -> None:
 def inspect_copy(world: World) -> None:
     copy = next(doc for doc in candidate_documents() if doc.category == "verbatim")
     world.findings = _inspect(copy.text, world.fingerprints)
+
+
+@when(
+    parsers.parse(
+        "the inspector inspects a holdout copy with variation selector {codepoint}"
+    )
+)
+def inspect_copy_with_variation_selector(world: World, codepoint: str) -> None:
+    copy = next(doc for doc in candidate_documents() if doc.category == "verbatim")
+    mark = chr(int(codepoint.strip().removeprefix("U+"), 16))
+    world.findings = _inspect(mark.join(copy.text), world.fingerprints)
 
 
 @when("the calibration sweep runs twice")

@@ -27,14 +27,25 @@ same machine, interpreter, and harness.
 
 ```bash
 uv run python scripts/benchmark_randi.py
+uv run python scripts/benchmark_randi.py --quick
 uv run python scripts/benchmark_randi.py --json
 uv run python scripts/calibrate_shingles.py
 ```
 
-Wall times are the median of `repeats` `perf_counter` samples. `cProfile`
-and `tracemalloc` run on **separate** passes so profiling overhead is not
-mixed into the wall-time column. Absolute seconds are noisy across hosts;
-use the before/after table on one machine.
+Each suite does **one untimed warmup call**, then `repeats` timed
+`perf_counter` samples. The table reports **median / min / max** of those
+timed samples (warmup is excluded). Fast and medium suites default to
+`repeats >= 5`. Slow suites (bootstrap `n=3000`, SQLite 4/8 processes, MCP
+subprocess, 20k×5 repeated lookups) stay at one timed repeat. `--quick`
+sets every suite to one timed repeat for rapid local runs; do not publish
+`--quick` numbers.
+
+`cProfile` and `tracemalloc` run on **separate** passes so profiling
+overhead is not mixed into the wall-time column. Absolute seconds are noisy
+across hosts; use the before/after table on one machine.
+
+`tracemalloc` remains **Python-heap only**. It does not report
+`pydantic_core`, SQLite C, hashlib native RAM, or process RSS.
 
 ## Big O (data-justified)
 
@@ -43,6 +54,10 @@ use the before/after table on one machine.
 | MCP `_read_line` `search_from` (P7) | Baseline large-frame scan restarted `find` at 0 after every chunk | $O(N)$ vs $O(N^2 / C)$ |
 | `VaultFingerprints.digest_set` cache (P8) | Repeated `matched_splits` rebuilt `frozenset` per call | $O(1)$ amortized vs $O(\|D\|)$ |
 | `hmac.HMAC.copy()` in `unique_shingle_digests` (P8) | HMAC-SHA256 dominated fingerprint CPU | Same $O(S)$ hashes; cheaper key setup |
+
+The `unique_shingle_digests` rows time `unique_shingle_digests(...)` (the
+`hmac.HMAC.copy()` path), not a loop over `hmac_shingle_digest`. `--quick`
+runs use one timed repeat and are not published.
 | ASCII fast path in `normalize_text` (P8) | Synthetic ASCII tokens skipped NFKC + invisible scan | Same $O(N)$; fewer Unicode passes |
 | WAL pragma once (P9) | `PRAGMA journal_mode=WAL` on every open contended under load | Configure WAL iff not already WAL |
 | Bootstrap inner loop | `cProfile` hotspot was `Random.randrange` | Precomputed per-case deltas; local `randrange`; **bit-identical** for fixed seeds |
@@ -131,8 +146,8 @@ Python work (precomputed deltas, local `randrange` / `list.append`).
 
 Profiling does not replace fail-closed behavior. The same PR hardens:
 
-- `read_text_limited`: `O_NONBLOCK` + `S_ISREG` + bounded `read(max+1)` (TOCTOU / FIFO)
-- Invisible token splitters: `Cf` plus `U+034F`, `U+FE0E`–`U+FE0F` (`U+FE00`–`U+FE0F`)
+- `read_text_limited`: `O_NONBLOCK` + `S_ISREG` + looped bounded read (TOCTOU / FIFO / short reads); symlinks are followed on purpose
+- Invisible token splitters: `Cf` plus `U+034F`, `U+FE00`–`U+FE0F`, and `U+E0100`–`U+E01EF`
 - `RecursionError` on `json.loads` mapped to content-free contract errors
 - Strict `int` for `min_hits` / `shingle_size` (reject `bool`, `"5"`, `5.0`)
 - MCP client pipe close; WAL held open in crash tests; SIGKILL barrier file

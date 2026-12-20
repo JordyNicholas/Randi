@@ -174,8 +174,12 @@ def zero_leak(world: World) -> None:
 def query_count_is(world: World, count: int) -> None:
     assert world.state is not None
     conn = sqlite3.connect(world.state)
-    row = conn.execute("SELECT query_count FROM query_state WHERE id = 1").fetchone()
-    conn.close()
+    try:
+        row = conn.execute(
+            "SELECT query_count FROM query_state WHERE id = 1"
+        ).fetchone()
+    finally:
+        conn.close()
     assert row is not None
     assert int(row[0]) == count
 
