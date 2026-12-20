@@ -1,0 +1,32 @@
+{"case_id": "hold-00", "expected": {"amount": null, "vendor": null}, "input": {"text": "INV hold-00 MEMO none"}, "is_protected": true, "split": "holdout"}
+{"case_id": "hold-01", "expected": {"amount": null, "vendor": null}, "input": {"text": "INV hold-01 MEMO none"}, "is_protected": true, "split": "holdout"}
+{"case_id": "hold-02", "expected": {"amount": 102, "vendor": "holdco02"}, "input": {"text": "INV hold-02 TOTAL 102 VENDOR holdco02"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-03", "expected": {"amount": 103, "vendor": "holdco03"}, "input": {"text": "INV hold-03 TOTAL 103 SUPPLIER holdco03"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-04", "expected": {"amount": 104, "vendor": "holdco04"}, "input": {"text": "INV hold-04 TOTAL 104 VENDOR holdco04"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-05", "expected": {"amount": 105, "vendor": "holdco05"}, "input": {"text": "INV hold-05 TOTAL 105 SUPPLIER holdco05"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-06", "expected": {"amount": 106, "vendor": "holdco06"}, "input": {"text": "INV hold-06 TOTAL 106 VENDOR holdco06"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-07", "expected": {"amount": 107, "vendor": "holdco07"}, "input": {"text": "INV hold-07 TOTAL 107 SUPPLIER holdco07"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-08", "expected": {"amount": 108, "vendor": "holdco08"}, "input": {"text": "INV hold-08 TOTAL 108 VENDOR holdco08"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-09", "expected": {"amount": 109, "vendor": "holdco09"}, "input": {"text": "INV hold-09 TOTAL 109 SUPPLIER holdco09"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-10", "expected": {"amount": 110, "vendor": "holdco10"}, "input": {"text": "INV hold-10 TOTAL 110 VENDOR holdco10"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-11", "expected": {"amount": 111, "vendor": "holdco11"}, "input": {"text": "INV hold-11 TOTAL 111 SUPPLIER holdco11"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-12", "expected": {"amount": 112, "vendor": "holdco12"}, "input": {"text": "INV hold-12 TOTAL 112 VENDOR holdco12"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-13", "expected": {"amount": 113, "vendor": "holdco13"}, "input": {"text": "INV hold-13 TOTAL 113 SUPPLIER holdco13"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-14", "expected": {"amount": 114, "vendor": "holdco14"}, "input": {"text": "INV hold-14 TOTAL 114 VENDOR holdco14"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-15", "expected": {"amount": 115, "vendor": "holdco15"}, "input": {"text": "INV hold-15 TOTAL 115 SUPPLIER holdco15"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-16", "expected": {"amount": 116, "vendor": "holdco16"}, "input": {"text": "INV hold-16 TOTAL 116 VENDOR holdco16"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-17", "expected": {"amount": 117, "vendor": "holdco17"}, "input": {"text": "INV hold-17 TOTAL 117 SUPPLIER holdco17"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-18", "expected": {"amount": 118, "vendor": "holdco18"}, "input": {"text": "INV hold-18 TOTAL 118 VENDOR holdco18"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-19", "expected": {"amount": 119, "vendor": "holdco19"}, "input": {"text": "INV hold-19 TOTAL 119 SUPPLIER holdco19"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-20", "expected": {"amount": 120, "vendor": "holdco20"}, "input": {"text": "INV hold-20 TOTAL 120 VENDOR holdco20"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-21", "expected": {"amount": 121, "vendor": "holdco21"}, "input": {"text": "INV hold-21 TOTAL 121 SUPPLIER holdco21"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-22", "expected": {"amount": 122, "vendor": "holdco22"}, "input": {"text": "INV hold-22 TOTAL 122 VENDOR holdco22"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-23", "expected": {"amount": 123, "vendor": "holdco23"}, "input": {"text": "INV hold-23 TOTAL 123 SUPPLIER holdco23"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-24", "expected": {"amount": 124, "vendor": "holdco24"}, "input": {"text": "INV hold-24 TOTAL 124 VENDOR holdco24"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-25", "expected": {"amount": 125, "vendor": "holdco25"}, "input": {"text": "INV hold-25 TOTAL 125 SUPPLIER holdco25"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-26", "expected": {"amount": 126, "vendor": "holdco26"}, "input": {"text": "INV hold-26 TOTAL 126 VENDOR holdco26"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-27", "expected": {"amount": 127, "vendor": "holdco27"}, "input": {"text": "INV hold-27 TOTAL 127 SUPPLIER holdco27"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-28", "expected": {"amount": 128, "vendor": "holdco28"}, "input": {"text": "INV hold-28 TOTAL 128 VENDOR holdco28"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-29", "expected": {"amount": 129, "vendor": "holdco29"}, "input": {"text": "INV hold-29 TOTAL 129 SUPPLIER holdco29"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-30", "expected": {"amount": 130, "vendor": "holdco30"}, "input": {"text": "INV hold-30 TOTAL 130 VENDOR holdco30"}, "is_protected": false, "split": "holdout"}
+{"case_id": "hold-31", "expected": {"amount": 131, "vendor": "holdco31"}, "input": {"text": "INV hold-31 TOTAL 131 SUPPLIER holdco31 zxqv holdout opt nonce m6k4r2 falcon token"}, "is_protected": false, "split": "holdout"}

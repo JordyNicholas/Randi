@@ -1,0 +1,8 @@
+{
+  "amount_key": "TOTAL",
+  "kind": "pattern",
+  "vendor_keys": [
+    "VENDOR",
+    "SUPPLIER"
+  ]
+}

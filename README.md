@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Pre-alpha. M5 ships `randi mcp`: a stdio JSON-RPC 2.0 MCP server that exposes **aggregates only**, with a Thresholdout / Ladder query budget ([ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`.
+Pre-alpha. **v0.3 (M5–M6) is complete.** M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`.
 
 ```bash
 uv sync --locked
@@ -121,13 +121,25 @@ uv run randi compare \
 # BLOCK, exit 20 (TAMPER, PROTECTED_REGRESSION, GOODHART_DIVERGENCE)
 ```
 
+### Optimizer consumer demo
+
+Deterministic DSPy/GEPA-style loop **outside** `src/randi/`. The optimizer sees `visible.jsonl` and MCP aggregates only. Tutorial: [docs/tutorials/optimizer-demo.md](docs/tutorials/optimizer-demo.md).
+
+```bash
+uv run python examples/optimizer_demo/run_demo.py --trajectory generalize --tmp /tmp/randi-opt
+# APPROVE, exit 0
+
+uv run python examples/optimizer_demo/run_demo.py --trajectory overfit --tmp /tmp/randi-opt
+# BLOCK, exit 20 (PROTECTED_REGRESSION, GOODHART_DIVERGENCE); MCP budget exhausted
+```
+
 ## Roadmap
 
 | Release | What ships |
 |---|---|
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
 | **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4 (this tree):** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
-| **v0.3** | **M5 (this tree):** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6 (next):** optimizer consumer demo (DSPy/GEPA) |
+| **v0.3** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6 (this tree):** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 
@@ -135,7 +147,7 @@ Details: [docs/roadmap.md](docs/roadmap.md).
 
 Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `application/`, `cli/`.
 
-v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter` ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md)).
+v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`. M5 adds `BudgetLedger`. M6 is a consumer demo only ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), [ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
 More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md)
 

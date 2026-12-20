@@ -1,0 +1,37 @@
+{
+  "kind": "lookup",
+  "table": {
+    "INV vis-00 MEMO none": {
+      "amount": null,
+      "vendor": null
+    },
+    "INV vis-01 MEMO none": {
+      "amount": null,
+      "vendor": null
+    },
+    "INV vis-02 TOTAL 30 VENDOR viscoco02": {
+      "amount": 30,
+      "vendor": "viscoco02"
+    },
+    "INV vis-03 TOTAL 40 VENDOR viscoco03": {
+      "amount": 40,
+      "vendor": "viscoco03"
+    },
+    "INV vis-04 TOTAL 50 VENDOR viscoco04": {
+      "amount": 50,
+      "vendor": "viscoco04"
+    },
+    "INV vis-05 TOTAL 60 VENDOR viscoco05": {
+      "amount": 60,
+      "vendor": "viscoco05"
+    },
+    "INV vis-06 TOTAL 70 VENDOR viscoco06": {
+      "amount": 70,
+      "vendor": "viscoco06"
+    },
+    "INV vis-07 TOTAL 80 VENDOR viscoco07": {
+      "amount": 80,
+      "vendor": "viscoco07"
+    }
+  }
+}

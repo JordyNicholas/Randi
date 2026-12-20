@@ -49,7 +49,7 @@ Per-vault keyed HMAC-SHA256 of normalized shingles. The inspector matches candid
 
 ## Thresholdout / Ladder
 
-Mechanisms for reuse of a holdout under adaptive queries ([arXiv 1506.02629](https://arxiv.org/abs/1506.02629), [arXiv 1411.2664](https://arxiv.org/abs/1411.2664), [arXiv 1502.04585](https://arxiv.org/abs/1502.04585)). M5 implements them behind `randi mcp` with a SQLite query budget ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). That implementation is the reusable-holdout *mechanism*, not a differential-privacy theorem. M3 still ships a separate fail-closed monotonic query counter on `HoldoutVault` for trusted `randi run`.
+Mechanisms for reuse of a holdout under adaptive queries ([arXiv 1506.02629](https://arxiv.org/abs/1506.02629), [arXiv 1411.2664](https://arxiv.org/abs/1411.2664), [arXiv 1502.04585](https://arxiv.org/abs/1502.04585)). M5 implements them behind `randi mcp` with a SQLite query budget ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). That implementation is the reusable-holdout *mechanism*, not a differential-privacy theorem. M3 still ships a separate fail-closed monotonic query counter on `HoldoutVault` for trusted `randi run`. M6's optimizer demo consumes MCP + the promotion gate; it does not live in `src/randi/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
 ## Dupin
 

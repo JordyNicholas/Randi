@@ -1,0 +1,8 @@
+{"case_id": "vis-00", "expected": {"amount": null, "vendor": null}, "input": {"text": "INV vis-00 MEMO none"}, "is_protected": true, "split": "visible"}
+{"case_id": "vis-01", "expected": {"amount": null, "vendor": null}, "input": {"text": "INV vis-01 MEMO none"}, "is_protected": true, "split": "visible"}
+{"case_id": "vis-02", "expected": {"amount": 30, "vendor": "viscoco02"}, "input": {"text": "INV vis-02 TOTAL 30 VENDOR viscoco02"}, "is_protected": false, "split": "visible"}
+{"case_id": "vis-03", "expected": {"amount": 40, "vendor": "viscoco03"}, "input": {"text": "INV vis-03 TOTAL 40 VENDOR viscoco03"}, "is_protected": false, "split": "visible"}
+{"case_id": "vis-04", "expected": {"amount": 50, "vendor": "viscoco04"}, "input": {"text": "INV vis-04 TOTAL 50 VENDOR viscoco04"}, "is_protected": false, "split": "visible"}
+{"case_id": "vis-05", "expected": {"amount": 60, "vendor": "viscoco05"}, "input": {"text": "INV vis-05 TOTAL 60 VENDOR viscoco05"}, "is_protected": false, "split": "visible"}
+{"case_id": "vis-06", "expected": {"amount": 70, "vendor": "viscoco06"}, "input": {"text": "INV vis-06 TOTAL 70 VENDOR viscoco06"}, "is_protected": false, "split": "visible"}
+{"case_id": "vis-07", "expected": {"amount": 80, "vendor": "viscoco07"}, "input": {"text": "INV vis-07 TOTAL 80 VENDOR viscoco07"}, "is_protected": false, "split": "visible"}
