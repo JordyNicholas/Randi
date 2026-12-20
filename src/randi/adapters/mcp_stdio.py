@@ -359,7 +359,7 @@ class _InvalidJsonRpcId(Exception):
 
 
 _NO_REPLY: object = object()
-_DRAIN_CHUNK = 4096
+DRAIN_CHUNK = 4096
 
 JsonRpcId = str | int | float | None
 
@@ -421,7 +421,7 @@ def _read_line_limited(stdin: BinaryIO, *, max_bytes: int) -> bytes | None:
         return None
     if b"\n" not in raw:
         if len(raw) > max_bytes:
-            _drain_overlong_line(stdin)
+            drain_overlong_line(stdin)
             raise _LineTooLong()
         return raw
     line = raw.split(b"\n", 1)[0]
@@ -432,7 +432,7 @@ def _read_line_limited(stdin: BinaryIO, *, max_bytes: int) -> bytes | None:
     return line
 
 
-def _drain_overlong_line(stdin: BinaryIO) -> None:
+def drain_overlong_line(stdin: BinaryIO) -> None:
     """Discard the rest of the current line only.
 
     ``readline(limit)`` stops at ``\\n`` or ``limit``, so a later JSON-RPC
@@ -440,6 +440,6 @@ def _drain_overlong_line(stdin: BinaryIO) -> None:
     ``read(chunk)`` would consume past the newline.
     """
     while True:
-        piece = stdin.readline(_DRAIN_CHUNK)
+        piece = stdin.readline(DRAIN_CHUNK)
         if piece == b"" or piece.endswith(b"\n"):
             return

@@ -17,12 +17,14 @@ from tests.mcp_support import (
 )
 
 from randi.adapters.mcp_stdio import (
+    DRAIN_CHUNK,
     INVALID_PARAMS,
     INVALID_REQUEST,
     MAX_JSONRPC_LINE_BYTES,
     METHOD_NOT_FOUND,
     PARSE_ERROR,
     McpStdioServer,
+    drain_overlong_line,
 )
 from randi.adapters.sqlite_budget import SqliteBudgetLedger
 from randi.domain.adaptive import LadderParams, MechanismKind, ThresholdoutParams
@@ -316,6 +318,69 @@ def test_overlong_line_does_not_swallow_the_next_jsonrpc_request(
     result = object_dict(responses[1]["result"])
     assert "serverInfo" in result
     assert object_dict(result["serverInfo"])["name"] == "randi"
+
+
+def test_drain_overlong_line_stops_at_crlf_and_preserves_rest() -> None:
+    rest = b"abc\r\n" + b'{"ok":true}\n'
+    buf = BytesIO(rest)
+    drain_overlong_line(buf)
+    assert buf.read() == b'{"ok":true}\n'
+
+
+def test_drain_overlong_line_multi_chunk_tail() -> None:
+    rest = b"x" * (DRAIN_CHUNK + 10) + b"\nNEXT"
+    buf = BytesIO(rest)
+    drain_overlong_line(buf)
+    assert buf.read() == b"NEXT"
+
+
+def test_drain_overlong_line_eof_without_newline() -> None:
+    buf = BytesIO(b"x" * 100)
+    drain_overlong_line(buf)
+    assert buf.read() == b""
+
+
+def test_overlong_crlf_line_does_not_swallow_the_next_jsonrpc_request(
+    tmp_path: Path,
+) -> None:
+    server = _server(tmp_path)
+    stdin = BytesIO()
+    overlong = b"{" + b"a" * (MAX_JSONRPC_LINE_BYTES + 10)
+    stdin.write(overlong + b"\r\n")
+    stdin.write(json.dumps(initialize_request(), ensure_ascii=True).encode() + b"\n")
+    stdin.seek(0)
+    stdout = BytesIO()
+    server.serve(stdin, stdout)
+    responses = [
+        object_dict(json.loads(line))
+        for line in stdout.getvalue().decode().splitlines()
+    ]
+    assert len(responses) == 2
+    assert object_dict(responses[0]["error"])["code"] == PARSE_ERROR
+    result = object_dict(responses[1]["result"])
+    assert object_dict(result["serverInfo"])["name"] == "randi"
+
+
+def test_overlong_multi_chunk_tail_does_not_swallow_the_next_jsonrpc_request(
+    tmp_path: Path,
+) -> None:
+    server = _server(tmp_path)
+    stdin = BytesIO()
+    head = b"{" + b"a" * (MAX_JSONRPC_LINE_BYTES + 1)
+    tail = b"b" * (DRAIN_CHUNK + 50) + b"\n"
+    stdin.write(head + tail)
+    stdin.write(json.dumps(initialize_request(), ensure_ascii=True).encode() + b"\n")
+    stdin.seek(0)
+    stdout = BytesIO()
+    server.serve(stdin, stdout)
+    responses = [
+        object_dict(json.loads(line))
+        for line in stdout.getvalue().decode().splitlines()
+    ]
+    assert len(responses) == 2
+    assert object_dict(responses[0]["error"])["code"] == PARSE_ERROR
+    result = object_dict(responses[1]["result"])
+    assert "serverInfo" in result
 
 
 def test_budget_zero_rejects_exact_match_visible_score(tmp_path: Path) -> None:

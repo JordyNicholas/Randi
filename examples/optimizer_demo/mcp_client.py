@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+import select
 import subprocess
+import time
 from collections.abc import Mapping
 from typing import cast
+
+DEFAULT_READ_TIMEOUT_SECONDS = 5.0
+_READ_CHUNK = 4096
 
 
 class McpClientError(RuntimeError):
@@ -15,12 +22,21 @@ class McpClientError(RuntimeError):
 class StdioMcpClient:
     """Talk to a running ``randi mcp`` child. Never starts the server itself."""
 
-    def __init__(self, proc: subprocess.Popen[bytes]) -> None:
+    def __init__(
+        self,
+        proc: subprocess.Popen[bytes],
+        *,
+        timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS,
+    ) -> None:
         if proc.stdin is None or proc.stdout is None:
             raise McpClientError("mcp pipes missing")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise McpClientError("invalid timeout")
         self._proc = proc
         self._stdin = proc.stdin
         self._stdout = proc.stdout
+        self._timeout_seconds = timeout_seconds
+        self._buf = bytearray()
         self._next_id = 1
 
     def initialize(self) -> dict[str, object]:
@@ -64,7 +80,10 @@ class StdioMcpClient:
             raise McpClientError("invalid tool result")
         if result.get("isError") is True:
             return {"isError": True, "message": text}
-        payload: object = json.loads(text)
+        try:
+            payload: object = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise McpClientError("invalid tool result") from exc
         if not isinstance(payload, dict):
             raise McpClientError("invalid tool result")
         out = cast(dict[str, object], payload)
@@ -85,10 +104,11 @@ class StdioMcpClient:
             message["params"] = dict(params)
         self._stdin.write((json.dumps(message, ensure_ascii=True) + "\n").encode())
         self._stdin.flush()
-        line = self._stdout.readline()
-        if line == b"":
-            raise McpClientError("mcp closed stdout")
-        parsed: object = json.loads(line.decode("utf-8"))
+        line = self._read_line()
+        try:
+            parsed: object = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise McpClientError("invalid json-rpc") from exc
         if not isinstance(parsed, dict):
             raise McpClientError("invalid json-rpc")
         body = cast(dict[str, object], parsed)
@@ -103,3 +123,30 @@ class StdioMcpClient:
         message = {"jsonrpc": "2.0", "method": method}
         self._stdin.write((json.dumps(message, ensure_ascii=True) + "\n").encode())
         self._stdin.flush()
+
+    def _read_line(self) -> bytes:
+        """Read one newline-delimited frame with a bounded wait.
+
+        Uses ``select`` + ``os.read`` so a hung server cannot block forever, and
+        so ``readline`` is never mixed with readiness checks.
+        """
+        deadline = time.monotonic() + self._timeout_seconds
+        fd = self._stdout.fileno()
+        while True:
+            newline_at = self._buf.find(b"\n")
+            if newline_at != -1:
+                line = bytes(self._buf[:newline_at])
+                del self._buf[: newline_at + 1]
+                if line.endswith(b"\r"):
+                    line = line[:-1]
+                return line
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise McpClientError("mcp read timeout")
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                raise McpClientError("mcp read timeout")
+            chunk = os.read(fd, _READ_CHUNK)
+            if chunk == b"":
+                raise McpClientError("mcp closed stdout")
+            self._buf.extend(chunk)

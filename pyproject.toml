@@ -61,12 +61,19 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 "examples/optimizer_demo/build_demo.py" = ["E402"]
 "examples/optimizer_demo/run_demo.py" = ["E402"]
+"scripts/calibrate_shingles.py" = ["E402"]
 
 [tool.ruff.format]
 docstring-code-format = true
 
 [tool.pyright]
-include = ["src", "tests", "scripts", "examples/optimizer_demo"]
+include = [
+    "src",
+    "tests",
+    "scripts",
+    "examples/optimizer_demo",
+    "examples/shingle_calibration",
+]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.13"

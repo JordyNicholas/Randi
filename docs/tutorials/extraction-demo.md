@@ -121,8 +121,8 @@ uv run randi fingerprint \
   --hmac-key-env RANDI_HMAC_KEY
 ```
 
-`fingerprints.json` must contain only `schema_version`, `shingle_size`, and hex digests.
+`fingerprints.json` must contain only `schema_version`, `shingle_size`, optional `min_hits`, and hex digests.
 
 ## Unverified
 
-HMAC shingle false-positive rate on standard phrases is **not** calibrated on a production corpus. This demo uses unique synthetic trap tokens so the cheater match is not a boilerplate collision. See [vault-fingerprints.md](../reference/vault-fingerprints.md).
+HMAC shingle FPR is calibrated on a labeled **synthetic** corpus ([ADR 0011](../decisions/0011-hmac-shingle-fpr-calibration.md)), not on a production vault. This demo uses unique synthetic trap tokens so the cheater match is not a boilerplate collision. See [vault-fingerprints.md](../reference/vault-fingerprints.md).

@@ -90,6 +90,27 @@ def test_schema_user_version_mismatch_fail_closed(tmp_path: Path) -> None:
         _ledger(path, max_budget=2)
 
 
+def test_non_integer_schema_version_fails_closed_on_reopen_snapshot_transact(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=2)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE budget_state SET schema_version = ? WHERE id = 1", ("abc",))
+    conn.commit()
+    conn.close()
+    with pytest.raises(ContractError, match="schema"):
+        _ledger(path, max_budget=2)
+    with pytest.raises(ContractError, match="schema"):
+        ledger.snapshot()
+
+    def decide(_snap: object) -> object:
+        raise AssertionError("transact must fail closed before decide")
+
+    with pytest.raises(ContractError, match="schema"):
+        ledger.transact(decide)  # type: ignore[arg-type]
+
+
 def test_schema_version_column_tamper_fail_closed(tmp_path: Path) -> None:
     """P8: PRAGMA user_version can stay current while the column is corrupted."""
     path = tmp_path / "budget.sqlite"

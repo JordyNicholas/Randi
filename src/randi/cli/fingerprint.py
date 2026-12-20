@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from randi.domain.errors import ContractError
 from randi.domain.fingerprints import (
     DEFAULT_HMAC_KEY_ENV,
+    DEFAULT_MIN_HITS,
     DEFAULT_SHINGLE_SIZE,
     build_vault_fingerprints,
     leak_substrings_in_output,
@@ -23,8 +24,9 @@ FINGERPRINT_DESCRIPTION = (
     "Read a JSONL file of {split, text} records and write a VaultFingerprints "
     "JSON document of HMAC-SHA256 shingle digests. The HMAC key is read from "
     "an environment variable (never from a CLI flag). Raw source text is not "
-    "written to the output file. HMAC shingle false-positive rate on standard "
-    "phrases has not been empirically calibrated on a production corpus."
+    "written to the output file. Default shingle_size and min_hits were "
+    "chosen from a labeled synthetic corpus (ADR 0011); that is not a "
+    "universal FPR guarantee on a production corpus."
 )
 
 
@@ -51,7 +53,19 @@ def configure_fingerprint_parser(parser: argparse.ArgumentParser) -> None:
         "--shingle-size",
         type=int,
         default=DEFAULT_SHINGLE_SIZE,
-        help=f"Word n-gram size (default: {DEFAULT_SHINGLE_SIZE}; experimental)",
+        help=(
+            f"Word n-gram size (default: {DEFAULT_SHINGLE_SIZE}; "
+            "synthetic-corpus calibrated, ADR 0011)"
+        ),
+    )
+    parser.add_argument(
+        "--min-hits",
+        type=int,
+        default=DEFAULT_MIN_HITS,
+        help=(
+            "Distinct matching shingles required to fire "
+            f"(default: {DEFAULT_MIN_HITS}; synthetic-corpus calibrated, ADR 0011)"
+        ),
     )
 
 
@@ -60,7 +74,10 @@ def run_fingerprint(args: argparse.Namespace) -> int:
         key = load_hmac_key_from_env(args.hmac_key_env)
         records = records_from_jsonl(Path(args.input))
         fingerprints = build_vault_fingerprints(
-            records, key, shingle_size=args.shingle_size
+            records,
+            key,
+            shingle_size=args.shingle_size,
+            min_hits=args.min_hits,
         )
         serialized = fingerprints.to_json()
         texts = [text for _split, text in records]

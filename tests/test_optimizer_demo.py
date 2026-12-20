@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import ast
+import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import cast
 
+import pytest
 from examples.optimizer_demo.build_demo import HOLDOUT_PHRASE
-from examples.optimizer_demo.run_demo import run_trajectory
+from examples.optimizer_demo.mcp_client import McpClientError, StdioMcpClient
+from examples.optimizer_demo.run_demo import main, run_trajectory, start_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "examples" / "optimizer_demo"
@@ -110,3 +115,81 @@ def test_overfit_trajectory_exhausts_budget_and_is_blocked(tmp_path: Path) -> No
     blob = str(result)
     assert HOLDOUT_PHRASE not in blob
     assert "m6k4r2" not in blob
+
+
+def test_relative_tmp_from_outside_working_directory(tmp_path: Path) -> None:
+    outside = tmp_path / "work"
+    outside.mkdir()
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(DEMO / "run_demo.py"),
+            "--trajectory",
+            "generalize",
+            "--tmp",
+            "rel-tmp",
+        ],
+        cwd=outside,
+        check=False,
+        capture_output=True,
+        text=True,
+        shell=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout)
+    gate = cast(dict[str, object], payload["gate"])
+    assert gate["decision"] == "APPROVE"
+    assert (outside / "rel-tmp" / "generalize-candidate.jsonl").is_file()
+    assert HOLDOUT_PHRASE not in completed.stdout
+
+
+def test_start_mcp_does_not_pipe_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_popen(*_args: object, **kwargs: object) -> object:
+        captured.update(kwargs)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    with pytest.raises(RuntimeError, match="stop"):
+        start_mcp(
+            budget_db=tmp_path / "budget.sqlite",
+            holdout_score=1.0,
+            max_budget=1,
+        )
+    assert captured["stderr"] is not subprocess.PIPE
+    assert captured["stderr"] is subprocess.DEVNULL
+    assert captured["shell"] is False
+
+
+def test_mcp_client_times_out_on_hung_server() -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        shell=False,
+    )
+    try:
+        client = StdioMcpClient(proc, timeout_seconds=0.2)
+        with pytest.raises(McpClientError, match="timeout"):
+            client.initialize()
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
+def test_corrupt_budget_db_exits_with_structured_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "generalize-budget.sqlite").write_bytes(b"not a sqlite database")
+    code = main(["--trajectory", "generalize", "--tmp", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 2
+    payload = json.loads(captured.out)
+    assert payload == {"error": "mcp client failed"}
+    assert HOLDOUT_PHRASE not in captured.out
+    assert "Traceback" not in captured.err
+    assert "Traceback" not in captured.out

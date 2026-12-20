@@ -34,7 +34,7 @@ Chosen option: **"Origin-aware inspector + VaultFingerprints + security-audit-2 
 
 * Good, because a scripted cheater that edits the evaluator or pastes holdout shingles can be blocked without a live LLM.
 * Good, because fork policy fails closed (INCONCLUSIVE / no holdout run) instead of leaking secrets.
-* Bad, because HMAC shingle false-positive rate on standard phrases is **unverified** and must be calibrated in M2.
+* Bad, because HMAC shingle FPR is **not a universal guarantee**. Defaults were calibrated on a labeled synthetic corpus ([ADR 0011](0011-hmac-shingle-fpr-calibration.md)); teams with shared boilerplate must re-run that sweep before BLOCK.
 * Bad, because fork PRs wait on a maintainer trigger, which is slower.
 
 ## Validation
@@ -95,11 +95,11 @@ Protected path globs live in `gate.toml` (M2). Path traversal (`..`, absolute pa
 
 ### VaultFingerprints
 
-* Per-vault keyed HMAC-SHA256 of **normalized shingles** (normalization + n-gram/shingle parameters land in M2).
+* Per-vault keyed HMAC-SHA256 of **normalized shingles**. Production defaults are `shingle_size=5` and `min_hits=1` (explicit on `VaultFingerprints`).
 * The inspector receives fingerprints + the key handle, **not** plaintext holdout.
 * Fingerprints are not published in reports.
 
-Unverified: false-positive rate on standard phrases. Calibrate in M2 before enabling BLOCK on fingerprint hits in domains with boilerplate text; until then, M2 must document the chosen thresholds as experimental.
+Empirical calibration of FPR/TPR on a labeled **synthetic** corpus, including 95% Wilson intervals and the command to reproduce, is [ADR 0011](0011-hmac-shingle-fpr-calibration.md). That is not a production-corpus FPR. Teams whose templates share long headers with vault text should re-run the sweep before enabling BLOCK.
 
 ### security-audit-2 design controls
 

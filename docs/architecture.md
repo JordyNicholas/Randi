@@ -57,7 +57,7 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * Splits `{visible, holdout, canary}` are disjoint by `case_id`; `is_protected` is orthogonal.
 * Pairing is on `case_id` with equal `k >= 1` trials.
 * Percentile paired bootstrap (`n_resamples=9999`, `seed=42`); exact McNemar via `math.comb`; pass^k; `abstention_rate` and `confident_error_rate`.
-* `ChangeInspector` (`DiffInspector`) matches protected globs and HMAC-SHA256 shingles. Fingerprint FPR on standard phrases is **unverified**.
+* `ChangeInspector` (`DiffInspector`) matches protected globs and HMAC-SHA256 shingles. Fingerprint FPR was **empirically calibrated on a synthetic corpus** ([ADR 0011](decisions/0011-hmac-shingle-fpr-calibration.md)); that is not a production-corpus guarantee.
 * Trusted execution (M3): scrubbed `SubprocessAppRunner`, digest-keyed `SqliteCache`, `JsonlHoldoutVault` query counter, `json-exact` scorer. `SealedCase` stays inside the trusted orchestrator and is never rendered.
 * M4: `GitHubReporter` (step summary, sticky PR comment, optional Check Run), fail-closed fork policy, optional `DeepEvalRunAdapter` (`--scorer deepeval`).
 * M5: stdio JSON-RPC 2.0 MCP (`randi mcp`) exposes `budget_status`, `adaptive_query`, and `gate_summary` only. Thresholdout and The Ladder live in `domain/`; the SQLite budget ledger is atomic and fail-closed. Responses are aggregates only ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).

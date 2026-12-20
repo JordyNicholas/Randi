@@ -12,7 +12,7 @@ Token-free. Pure Python + Pydantic. No Action, no vault runner, no optimizer.
 |---|---|
 | **M0** (this PR) | `uv` scaffold, hexagonal layout, CLI `--help`/`--version`, SHA-pinned CI, MADR ADRs, Diátaxis docs |
 | **M1** | Domain contracts + JSONL schema + stats (paired percentile bootstrap, exact McNemar, pass^k, abstention, confident error) + decision engine + `randi compare` (JSONL, Markdown/JSON reporters). Tests use synthetic fixtures; SciPy cross-checks in the dev extra. `randi compare` is for local/`visible` runs only |
-| **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK. HMAC shingle **FPR on standard phrases remains unverified**. |
+| **M2** | `ChangeInspector` + `DeepEvalImportAdapter` + synthetic structured-extraction demo (grounding/abstention) + scripted cheater ⇒ BLOCK. HMAC shingle FPR later **empirically calibrated on a synthetic corpus** ([ADR 0011](decisions/0011-hmac-shingle-fpr-calibration.md)). |
 
 v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`.
 
@@ -70,7 +70,7 @@ LangGraph is not part of the core. If a demo uses it, it is optional orchestrati
 Copied here so the roadmap cannot “forget” them:
 
 1. GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4** (see [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md)). Job exit codes remain a separate control.
-2. HMAC shingle false-positive rate on standard phrases — **not empirically calibrated** (M2 ships the mechanism; FPR is still unverified).
+2. HMAC shingle false-positive rate on standard phrases — **empirically calibrated on a labeled synthetic corpus** ([ADR 0011](decisions/0011-hmac-shingle-fpr-calibration.md)). Observed FPR 0/64 and TPR 96/96 at the production default `(k=5, min_hits=1)` on that corpus, with 95% Wilson CIs. **Not** a universal production-corpus guarantee; re-run the sweep on local templates before BLOCK.
 3. PyPI package name claim for `randi` — **before v0.1 release**.
 
 ## Explicitly later / out of scope

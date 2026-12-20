@@ -156,7 +156,7 @@ More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](doc
 These items were **not** verified in the design review. They must be validated in their target milestones — not assumed:
 
 1. GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4**. Actions *job* exit codes are a separate control ([ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md)).
-2. HMAC shingle false-positive rate on standard phrases — **not empirically calibrated** on a real production corpus (M2 implements keyed shingles; FPR remains unverified).
+2. HMAC shingle false-positive rate on standard phrases — **empirically calibrated on a labeled synthetic corpus** ([ADR 0011](docs/decisions/0011-hmac-shingle-fpr-calibration.md)); not a universal production-corpus guarantee.
 3. PyPI package name claim for `randi` (**before the v0.1 release**).
 
 ## License
