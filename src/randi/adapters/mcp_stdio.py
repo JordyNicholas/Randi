@@ -433,7 +433,13 @@ def _read_line_limited(stdin: BinaryIO, *, max_bytes: int) -> bytes | None:
 
 
 def _drain_overlong_line(stdin: BinaryIO) -> None:
+    """Discard the rest of the current line only.
+
+    ``readline(limit)`` stops at ``\\n`` or ``limit``, so a later JSON-RPC
+    request that shares a buffer with the overlong line is not swallowed.
+    ``read(chunk)`` would consume past the newline.
+    """
     while True:
-        piece = stdin.read(_DRAIN_CHUNK)
-        if piece == b"" or b"\n" in piece:
+        piece = stdin.readline(_DRAIN_CHUNK)
+        if piece == b"" or piece.endswith(b"\n"):
             return

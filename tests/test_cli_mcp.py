@@ -88,6 +88,37 @@ def test_mcp_startup_oserror_does_not_leak_path(
     assert "error:" in err
 
 
+def test_mcp_unexpected_startup_error_does_not_leak_relative_filename(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P9: slash-free names and unexpected exception types stay off stderr."""
+    leaked = "holdout-vault.jsonl"
+
+    def boom(_args: object) -> None:
+        raise RuntimeError(f"failed to open {leaked}")
+
+    monkeypatch.setattr("randi.cli.mcp.build_mcp_server", boom)
+    code = main(
+        [
+            "mcp",
+            "--budget-db",
+            str(tmp_path / "b.sqlite"),
+            "--mechanism",
+            "thresholdout",
+            "--max-budget",
+            "1",
+            "--holdout-score",
+            "0.5",
+        ]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert leaked not in err
+    assert "RuntimeError" not in err
+    assert "failed to open" not in err
+    assert "error: internal error" in err
+
+
 def test_mcp_stdio_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[dict[str, object]] = [
         {

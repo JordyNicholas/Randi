@@ -90,6 +90,21 @@ def test_schema_user_version_mismatch_fail_closed(tmp_path: Path) -> None:
         _ledger(path, max_budget=2)
 
 
+def test_schema_version_column_tamper_fail_closed(tmp_path: Path) -> None:
+    """P8: PRAGMA user_version can stay current while the column is corrupted."""
+    path = tmp_path / "budget.sqlite"
+    _ledger(path, max_budget=2)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE budget_state SET schema_version = 99 WHERE id = 1")
+    version_row = conn.execute("PRAGMA user_version").fetchone()
+    assert version_row is not None
+    assert int(version_row[0]) == BUDGET_SCHEMA_VERSION
+    conn.commit()
+    conn.close()
+    with pytest.raises(ContractError, match="schema"):
+        _ledger(path, max_budget=2)
+
+
 def test_concurrent_over_threshold_queries_do_not_overspend(tmp_path: Path) -> None:
     ledger = _ledger(tmp_path / "budget.sqlite", max_budget=1)
 

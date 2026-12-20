@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS budget_state (
 
 _SELECT_SQL = """
 SELECT remaining, consumed, max_budget, r_best, mechanism,
-       last_kind, last_released_score, last_improved, threshold_gamma
+       last_kind, last_released_score, last_improved, threshold_gamma,
+       schema_version
 FROM budget_state WHERE id = 1
 """
 
@@ -171,7 +172,7 @@ class SqliteBudgetLedger:
         if row is None or not isinstance(row, tuple):
             raise ContractError("budget state is missing")
         cells = cast(tuple[object, ...], row)
-        if len(cells) != 9:
+        if len(cells) != 10:
             raise ContractError("budget state is missing")
         remaining = cells[0]
         consumed = cells[1]
@@ -182,6 +183,9 @@ class SqliteBudgetLedger:
         last_score = cells[6]
         last_improved = cells[7]
         threshold_gamma = cells[8]
+        persisted_schema = cells[9]
+        if _as_int(persisted_schema) != BUDGET_SCHEMA_VERSION:
+            raise ContractError("budget schema mismatch")
         try:
             kind = ReleaseKind(str(last_kind)) if last_kind is not None else None
             improved = None if last_improved is None else bool(_as_int(last_improved))
