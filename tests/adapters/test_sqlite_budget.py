@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -14,6 +16,15 @@ from randi.domain.adaptive import MechanismKind, ThresholdoutParams
 from randi.domain.errors import ContractError, QueryBudgetExceeded
 from randi.domain.infra import BUDGET_SCHEMA_VERSION
 from randi.domain.noise import SeededNoise
+
+
+@contextlib.contextmanager
+def _connect(path: Path) -> Generator[sqlite3.Connection]:
+    conn = sqlite3.connect(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def _ledger(path: Path, *, max_budget: int = 2) -> SqliteBudgetLedger:
@@ -82,10 +93,9 @@ def test_reopen_with_different_mechanism_fail_closed(tmp_path: Path) -> None:
 def test_schema_user_version_mismatch_fail_closed(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     _ledger(path, max_budget=2)
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA user_version = 99")
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute("PRAGMA user_version = 99")
+        conn.commit()
     with pytest.raises(ContractError, match="schema"):
         _ledger(path, max_budget=2)
 
@@ -95,10 +105,12 @@ def test_non_integer_schema_version_fails_closed_on_reopen_snapshot_transact(
 ) -> None:
     path = tmp_path / "budget.sqlite"
     ledger = _ledger(path, max_budget=2)
-    conn = sqlite3.connect(path)
-    conn.execute("UPDATE budget_state SET schema_version = ? WHERE id = 1", ("abc",))
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute(
+            "UPDATE budget_state SET schema_version = ? WHERE id = 1",
+            ("abc",),
+        )
+        conn.commit()
     with pytest.raises(ContractError, match="schema"):
         _ledger(path, max_budget=2)
     with pytest.raises(ContractError, match="schema"):
@@ -115,13 +127,12 @@ def test_schema_version_column_tamper_fail_closed(tmp_path: Path) -> None:
     """P8: PRAGMA user_version can stay current while the column is corrupted."""
     path = tmp_path / "budget.sqlite"
     _ledger(path, max_budget=2)
-    conn = sqlite3.connect(path)
-    conn.execute("UPDATE budget_state SET schema_version = 99 WHERE id = 1")
-    version_row = conn.execute("PRAGMA user_version").fetchone()
-    assert version_row is not None
-    assert int(version_row[0]) == BUDGET_SCHEMA_VERSION
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute("UPDATE budget_state SET schema_version = 99 WHERE id = 1")
+        version_row = conn.execute("PRAGMA user_version").fetchone()
+        assert version_row is not None
+        assert int(version_row[0]) == BUDGET_SCHEMA_VERSION
+        conn.commit()
     with pytest.raises(ContractError, match="schema"):
         _ledger(path, max_budget=2)
 
@@ -212,10 +223,9 @@ def test_budget_db_does_not_store_holdout_text(tmp_path: Path) -> None:
 def test_deleted_budget_row_fails_closed_on_snapshot(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     ledger = _ledger(path, max_budget=2)
-    conn = sqlite3.connect(path)
-    conn.execute("DELETE FROM budget_state")
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute("DELETE FROM budget_state")
+        conn.commit()
     with pytest.raises(ContractError, match="missing"):
         ledger.snapshot()
 
@@ -223,19 +233,17 @@ def test_deleted_budget_row_fails_closed_on_snapshot(tmp_path: Path) -> None:
 def test_invalid_last_kind_and_score_fail_closed(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     ledger = _ledger(path, max_budget=2)
-    conn = sqlite3.connect(path)
-    conn.execute("UPDATE budget_state SET last_kind = ?", ("not-a-kind",))
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute("UPDATE budget_state SET last_kind = ?", ("not-a-kind",))
+        conn.commit()
     with pytest.raises(ContractError, match="schema"):
         ledger.snapshot()
-    conn = sqlite3.connect(path)
-    conn.execute(
-        "UPDATE budget_state SET last_kind = NULL, last_released_score = ?",
-        ("abc",),
-    )
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute(
+            "UPDATE budget_state SET last_kind = NULL, last_released_score = ?",
+            ("abc",),
+        )
+        conn.commit()
     with pytest.raises(ContractError, match="schema"):
         ledger.snapshot()
 
@@ -291,10 +299,9 @@ def test_transact_rejects_wrong_next_consumed_and_mechanism(tmp_path: Path) -> N
 def test_snapshot_maps_sqlite_error_when_table_dropped(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     ledger = _ledger(path, max_budget=2)
-    conn = sqlite3.connect(path)
-    conn.execute("DROP TABLE budget_state")
-    conn.commit()
-    conn.close()
+    with _connect(path) as conn:
+        conn.execute("DROP TABLE budget_state")
+        conn.commit()
     with pytest.raises(ContractError, match="cannot read"):
         ledger.snapshot()
 
@@ -316,10 +323,9 @@ def test_transact_maps_sqlite_error_after_drop(tmp_path: Path) -> None:
     ledger = _ledger(path, max_budget=2)
 
     def drop_then_ok(state: BudgetSnapshot) -> ReleaseDecision:
-        conn = sqlite3.connect(path)
-        conn.execute("DROP TABLE budget_state")
-        conn.commit()
-        conn.close()
+        with _connect(path) as conn:
+            conn.execute("DROP TABLE budget_state")
+            conn.commit()
         return ReleaseDecision(
             kind=ReleaseKind.VISIBLE,
             budget_remaining=state.remaining,

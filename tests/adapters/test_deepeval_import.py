@@ -162,6 +162,109 @@ def test_jsonl_import(tmp_path: Path) -> None:
     assert [row.case_id for row in rows] == ["a", "b"]
 
 
+def test_empty_and_non_object_payloads_fail_closed(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.json"
+    empty.write_text("   \n", encoding="utf-8")
+    with pytest.raises(ContractError, match="empty"):
+        DeepEvalImportAdapter(empty, variant="baseline").load()
+    scalar = tmp_path / "scalar.json"
+    scalar.write_text("1\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="object, array, or JSONL"):
+        DeepEvalImportAdapter(scalar, variant="baseline").load()
+    none = tmp_path / "none.json"
+    none.write_text("[]\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="no test cases"):
+        DeepEvalImportAdapter(none, variant="baseline").load()
+
+
+def test_jsonl_malformed_line_is_content_free(tmp_path: Path) -> None:
+    path = tmp_path / "rows.jsonl"
+    path.write_text("{not-json " + SECRET_OUTPUT + "\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="malformed JSON") as exc_info:
+        DeepEvalImportAdapter(path, variant="baseline").load()
+    assert SECRET_OUTPUT not in str(exc_info.value)
+    assert "line 1" in str(exc_info.value)
+
+
+def test_jsonl_recursion_error_is_content_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "rows.jsonl"
+    path.write_text("{}\n", encoding="utf-8")
+
+    def boom(_text: str) -> object:
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr("randi.adapters.deepeval_import.json.loads", boom)
+    with pytest.raises(ContractError, match="malformed JSON") as exc_info:
+        DeepEvalImportAdapter(path, variant="baseline").load()
+    assert "too deep" not in str(exc_info.value)
+    assert "RecursionError" not in str(exc_info.value)
+
+
+def test_variant_mismatch_and_required_variant(tmp_path: Path) -> None:
+    payload = _case(variant="baseline", include_leaky=False)
+    path = tmp_path / "var.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ContractError, match="variant"):
+        DeepEvalImportAdapter(path, variant="candidate").load()
+    missing = _case(include_leaky=False)
+    path.write_text(json.dumps(missing), encoding="utf-8")
+    with pytest.raises(ContractError, match="variant is required"):
+        DeepEvalImportAdapter(path).load()
+
+
+def test_trial_and_boolean_fields_and_canary_split(tmp_path: Path) -> None:
+    path = tmp_path / "trial.json"
+    path.write_text(
+        json.dumps(
+            _case(extra_meta={"split": "canary", "trial": -1}, include_leaky=False)
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="trial"):
+        DeepEvalImportAdapter(path, variant="baseline").load()
+    path.write_text(
+        json.dumps(
+            _case(
+                extra_meta={"split": "canary", "trial": 2, "is_protected": "yes"},
+                include_leaky=False,
+            )
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="boolean"):
+        DeepEvalImportAdapter(path, variant="baseline").load()
+    good = _case(
+        extra_meta={"split": "canary", "trial": 2, "is_protected": True},
+        include_leaky=False,
+    )
+    good["tokens_in"] = 3
+    good["tokens_out"] = 7
+    good["cost_usd"] = -1
+    path.write_text(json.dumps(good), encoding="utf-8")
+    row = DeepEvalImportAdapter(path, variant="baseline").load()[0]
+    assert row.split == "canary"
+    assert row.trial == 2
+    assert row.is_protected is True
+    assert row.tokens_in == 3
+    assert row.tokens_out == 7
+    assert row.cost_usd is None
+
+
+def test_test_cases_key_and_non_object_row(tmp_path: Path) -> None:
+    path = tmp_path / "cases.json"
+    path.write_text(
+        json.dumps({"test_cases": [_case(include_leaky=False, variant="baseline")]}),
+        encoding="utf-8",
+    )
+    rows = DeepEvalImportAdapter(path, variant="baseline").load()
+    assert rows[0].case_id == "invoice-1"
+    path.write_text(json.dumps([1]), encoding="utf-8")
+    with pytest.raises(ContractError, match="must be an object"):
+        DeepEvalImportAdapter(path, variant="baseline").load()
+
+
 def test_metric_error_clears_score(tmp_path: Path) -> None:
     payload = _case(include_leaky=False, success=False)
     payload["metricsData"] = [

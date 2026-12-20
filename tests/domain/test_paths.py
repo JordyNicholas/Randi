@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Callable
+from io import BufferedReader
 from multiprocessing import Process
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -101,6 +104,44 @@ def test_read_text_limited_rejects_character_device() -> None:
 
 def _read_fifo(path: str) -> None:
     read_text_limited(Path(path), what="input")
+
+
+def test_read_text_limited_follows_symlink_to_regular_file(tmp_path: Path) -> None:
+    target = tmp_path / "real.txt"
+    target.write_text("via-link", encoding="utf-8")
+    link = tmp_path / "link.txt"
+    link.symlink_to(target)
+    assert read_text_limited(link, what="input") == "via-link"
+
+
+def test_read_text_limited_assembles_short_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "short.txt"
+    path.write_text("abcdef", encoding="utf-8")
+    original_fdopen = os.fdopen
+
+    def wrapping_fdopen(fd: int, *args: object, **kwargs: object) -> BufferedReader:
+        handle = cast(
+            BufferedReader,
+            original_fdopen(fd, *args, **kwargs),  # type: ignore[arg-type]
+        )
+        inner: Callable[[int | None], bytes] = handle.read
+
+        def short_read(size: int | None = -1) -> bytes:
+            if size is None or size < 0:
+                return inner(-1)
+            return inner(min(size, 2))
+
+        handle.read = short_read  # type: ignore[method-assign]
+        return handle
+
+    monkeypatch.setattr(os, "fdopen", wrapping_fdopen)
+    assert read_text_limited(path, max_bytes=64, what="input") == "abcdef"
+    oversized = tmp_path / "over.txt"
+    oversized.write_bytes(b"x" * 12)
+    with pytest.raises(ContractError, match="size limit"):
+        read_text_limited(oversized, max_bytes=10, what="input")
 
 
 def test_read_text_limited_rejects_fifo_without_blocking(tmp_path: Path) -> None:

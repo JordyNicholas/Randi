@@ -16,8 +16,10 @@ from randi.domain.errors import ContractError
 def test_delete_mode_db_is_upgraded_to_wal_then_stays_wal(tmp_path: Path) -> None:
     path = tmp_path / "budget.sqlite"
     conn = sqlite3.connect(path)
-    conn.execute("PRAGMA journal_mode=DELETE")
-    conn.close()
+    try:
+        conn.execute("PRAGMA journal_mode=DELETE")
+    finally:
+        conn.close()
     SqliteBudgetLedger(path, max_budget=2, mechanism=MechanismKind.THRESHOLDOUT)
     probe = sqlite3.connect(path)
     try:

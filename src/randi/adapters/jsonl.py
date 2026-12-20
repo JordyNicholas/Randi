@@ -28,12 +28,10 @@ class JsonlSource:
                 continue
             try:
                 payload: object = json.loads(line)
-            except json.JSONDecodeError as exc:
+            except (json.JSONDecodeError, RecursionError) as exc:
                 raise ContractError(
-                    f"{self._path}:{line_no}: invalid JSON: {exc}"
+                    f"eval results line {line_no}: invalid JSON"
                 ) from exc
-            except RecursionError as exc:
-                raise ContractError(f"{self._path}:{line_no}: invalid JSON") from exc
             if not isinstance(payload, dict):
                 raise ContractError(
                     f"{self._path}:{line_no}: JSONL row must be an object"

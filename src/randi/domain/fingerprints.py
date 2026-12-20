@@ -40,6 +40,8 @@ _SPLITS: tuple[Split, ...] = ("holdout", "canary", "visible")
 # Non-Cf invisible token splitters stripped with Cf before space-mapping.
 _CGJ = "\u034f"
 _VARIATION_SELECTORS = frozenset(chr(code) for code in range(0xFE00, 0xFE10))
+_VS_SUPPLEMENTARY_MIN = 0xE0100
+_VS_SUPPLEMENTARY_MAX = 0xE01EF
 
 
 class VaultFingerprints(DomainModel):
@@ -150,7 +152,10 @@ class VaultFingerprints(DomainModel):
 def _is_stripped_invisible(char: str) -> bool:
     if unicodedata.category(char) == "Cf":
         return True
-    return char == _CGJ or char in _VARIATION_SELECTORS
+    if char == _CGJ or char in _VARIATION_SELECTORS:
+        return True
+    code = ord(char)
+    return _VS_SUPPLEMENTARY_MIN <= code <= _VS_SUPPLEMENTARY_MAX
 
 
 def _map_punct_and_collapse(text: str) -> str:
@@ -172,6 +177,7 @@ def normalize_text(text: str) -> str:
       ``U+FEFF`` / ``U+00AD`` / ``U+2060``, …)
     - Combining grapheme joiner ``U+034F`` (category ``Mn``)
     - Variation selectors ``U+FE00``-``U+FE0F`` (includes ``U+FE0E`` / ``U+FE0F``)
+    - Supplementary variation selectors ``U+E0100``-``U+E01EF`` (``Mn``)
 
     Honest boundaries this function does **not** claim:
 

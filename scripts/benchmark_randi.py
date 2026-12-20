@@ -54,10 +54,10 @@ from randi.domain.adaptive import MechanismKind, ThresholdoutParams
 from randi.domain.errors import QueryBudgetExceeded
 from randi.domain.fingerprints import (
     build_vault_fingerprints,
-    hmac_shingle_digest,
     iter_shingles,
     matched_splits,
     normalize_text,
+    unique_shingle_digests,
 )
 from randi.domain.models import Policy
 from randi.domain.noise import SeededNoise
@@ -81,6 +81,8 @@ class BenchRecord:
     name: str
     scale: str
     seconds: float
+    seconds_min: float
+    seconds_max: float
     repeats: int
     tracemalloc_peak_bytes: int
     hotspots: tuple[Hotspot, ...]
@@ -90,6 +92,8 @@ class BenchRecord:
             "name": self.name,
             "scale": self.scale,
             "seconds": self.seconds,
+            "seconds_min": self.seconds_min,
+            "seconds_max": self.seconds_max,
             "repeats": self.repeats,
             "tracemalloc_peak_bytes": self.tracemalloc_peak_bytes,
             "hotspots": list(self.hotspots),
@@ -144,10 +148,11 @@ def _hotspots(profile: cProfile.Profile, *, limit: int = 8) -> tuple[Hotspot, ..
 
 def _measure(
     fn: Callable[[], None], *, repeats: int
-) -> tuple[float, int, tuple[Hotspot, ...]]:
-    """Wall time without the profiler, then tracemalloc and cProfile passes."""
+) -> tuple[float, float, float, int, tuple[Hotspot, ...]]:
+    """Warmup, then timed repeats; tracemalloc and cProfile are separate passes."""
     if repeats < 1:
         raise ValueError("repeats must be >= 1")
+    fn()
     samples: list[float] = []
     for _ in range(repeats):
         started = time.perf_counter()
@@ -155,6 +160,8 @@ def _measure(
         samples.append(time.perf_counter() - started)
     samples.sort()
     seconds = samples[len(samples) // 2]
+    seconds_min = samples[0]
+    seconds_max = samples[-1]
 
     tracemalloc.start()
     try:
@@ -169,7 +176,26 @@ def _measure(
         fn()
     finally:
         profile.disable()
-    return seconds, peak, _hotspots(profile)
+    return seconds, seconds_min, seconds_max, peak, _hotspots(profile)
+
+
+def _record(
+    name: str,
+    scale: str,
+    repeats: int,
+    fn: Callable[[], None],
+) -> BenchRecord:
+    seconds, seconds_min, seconds_max, peak, hotspots = _measure(fn, repeats=repeats)
+    return BenchRecord(
+        name=name,
+        scale=scale,
+        seconds=seconds,
+        seconds_min=seconds_min,
+        seconds_max=seconds_max,
+        repeats=repeats,
+        tracemalloc_peak_bytes=peak,
+        hotspots=hotspots,
+    )
 
 
 def _tokens(count: int) -> str:
@@ -208,14 +234,11 @@ def _bench_bootstrap(n: int, *, repeats: int) -> BenchRecord:
             baseline, candidate, n_resamples=_BOOTSTRAP_B, seed=_BOOTSTRAP_SEED
         )
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="paired_percentile_bootstrap",
-        scale=f"n={n},B={_BOOTSTRAP_B},seed={_BOOTSTRAP_SEED}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
+    return _record(
+        "paired_percentile_bootstrap",
+        f"n={n},B={_BOOTSTRAP_B},seed={_BOOTSTRAP_SEED}",
+        repeats,
+        run,
     )
 
 
@@ -225,15 +248,7 @@ def _bench_normalize(n_tokens: int, *, repeats: int) -> BenchRecord:
     def run() -> None:
         normalize_text(text)
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="normalize_text",
-        scale=f"tokens={n_tokens}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("normalize_text", f"tokens={n_tokens}", repeats, run)
 
 
 def _bench_unique_shingles(n_tokens: int, *, repeats: int) -> BenchRecord:
@@ -241,19 +256,9 @@ def _bench_unique_shingles(n_tokens: int, *, repeats: int) -> BenchRecord:
     shingles = iter_shingles(text, 5)
 
     def run() -> None:
-        seen: set[str] = set()
-        for shingle in shingles:
-            seen.add(hmac_shingle_digest(_HMAC_KEY, shingle))
+        unique_shingle_digests(_HMAC_KEY, shingles)
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="_unique_shingle_digests",
-        scale=f"tokens={n_tokens}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("unique_shingle_digests", f"tokens={n_tokens}", repeats, run)
 
 
 def _bench_matched_splits(n_tokens: int, *, repeats: int) -> BenchRecord:
@@ -266,15 +271,7 @@ def _bench_matched_splits(n_tokens: int, *, repeats: int) -> BenchRecord:
     def run() -> None:
         matched_splits(fingerprints, _HMAC_KEY, probe)
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="matched_splits",
-        scale=f"tokens={n_tokens}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("matched_splits", f"tokens={n_tokens}", repeats, run)
 
 
 def _bench_repeated_lookups(
@@ -292,14 +289,11 @@ def _bench_repeated_lookups(
         for _ in range(lookups):
             matched_splits(fingerprints, _HMAC_KEY, probe)
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="matched_splits_repeated",
-        scale=f"tokens={n_tokens},lookups={lookups}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
+    return _record(
+        "matched_splits_repeated",
+        f"tokens={n_tokens},lookups={lookups}",
+        repeats,
+        run,
     )
 
 
@@ -323,15 +317,7 @@ def _bench_inspector(n_files: int, *, repeats: int) -> BenchRecord:
     def run() -> None:
         inspector.inspect()
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="workspace_inspector",
-        scale=f"files={n_files}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("workspace_inspector", f"files={n_files}", repeats, run)
 
 
 def _budget_worker(db: str, max_budget: int, attempts: int, queue: Queue[int]) -> None:
@@ -394,15 +380,7 @@ def _bench_sqlite_contention(workers: int, *, repeats: int) -> BenchRecord:
             if spent != snap.consumed:
                 raise RuntimeError("budget contention accounting mismatch")
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="sqlite_budget_contention",
-        scale=f"processes={workers}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("sqlite_budget_contention", f"processes={workers}", repeats, run)
 
 
 def _bench_mcp_roundtrip(*, pad_bytes: int, repeats: int) -> BenchRecord:
@@ -437,16 +415,8 @@ def _bench_mcp_roundtrip(*, pad_bytes: int, repeats: int) -> BenchRecord:
             finally:
                 client.close()
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
     label = "small" if pad_bytes <= 0 else f"near_cap_request={pad_bytes}"
-    return BenchRecord(
-        name="mcp_roundtrip",
-        scale=label,
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("mcp_roundtrip", label, repeats, run)
 
 
 def _bench_mcp_client_large_read(*, repeats: int) -> BenchRecord:
@@ -478,14 +448,11 @@ def _bench_mcp_client_large_read(*, repeats: int) -> BenchRecord:
         finally:
             client.close()
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="mcp_client_read_line",
-        scale=f"near_cap_frame={MAX_MCP_FRAME_BYTES}",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
+    return _record(
+        "mcp_client_read_line",
+        f"near_cap_frame={MAX_MCP_FRAME_BYTES}",
+        repeats,
+        run,
     )
 
 
@@ -500,15 +467,7 @@ def _bench_cli_help_cold(*, repeats: int) -> BenchRecord:
         if completed.returncode != 0:
             raise RuntimeError("randi --help failed")
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="cli_help_cold_subprocess",
-        scale="randi --help",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("cli_help_cold_subprocess", "randi --help", repeats, run)
 
 
 def _bench_cli_help_inprocess(*, repeats: int) -> BenchRecord:
@@ -525,15 +484,7 @@ def _bench_cli_help_inprocess(*, repeats: int) -> BenchRecord:
             sys.stdout = stdout
             sys.stderr = stderr
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="cli_help_inprocess",
-        scale="randi --help",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("cli_help_inprocess", "randi --help", repeats, run)
 
 
 def _bench_calibration(*, repeats: int) -> BenchRecord:
@@ -549,46 +500,40 @@ def _bench_calibration(*, repeats: int) -> BenchRecord:
         if cell.confusion.fp != 0 or cell.confusion.tp != 96:
             raise RuntimeError("calibration counts drifted")
 
-    seconds, peak, hotspots = _measure(run, repeats=repeats)
-    return BenchRecord(
-        name="shingle_calibration_sweep",
-        scale="k=3..8,min_hits=1..3",
-        seconds=seconds,
-        repeats=repeats,
-        tracemalloc_peak_bytes=peak,
-        hotspots=hotspots,
-    )
+    return _record("shingle_calibration_sweep", "k=3..8,min_hits=1..3", repeats, run)
 
 
-def run_suite() -> tuple[tuple[BenchRecord, ...], JsonObject]:
+def run_suite(*, quick: bool = False) -> tuple[tuple[BenchRecord, ...], JsonObject]:
+    fast = 1 if quick else 5
+    slow = 1
     records = (
-        _bench_bootstrap(30, repeats=2),
-        _bench_bootstrap(300, repeats=1),
-        _bench_bootstrap(3000, repeats=1),
-        _bench_normalize(1_000, repeats=3),
-        _bench_normalize(5_000, repeats=2),
-        _bench_normalize(20_000, repeats=1),
-        _bench_unique_shingles(1_000, repeats=2),
-        _bench_unique_shingles(5_000, repeats=1),
-        _bench_unique_shingles(20_000, repeats=1),
-        _bench_matched_splits(1_000, repeats=2),
-        _bench_matched_splits(5_000, repeats=1),
-        _bench_matched_splits(20_000, repeats=1),
-        _bench_repeated_lookups(1_000, lookups=50, repeats=1),
-        _bench_repeated_lookups(5_000, lookups=20, repeats=1),
-        _bench_repeated_lookups(20_000, lookups=5, repeats=1),
-        _bench_inspector(10, repeats=2),
-        _bench_inspector(100, repeats=1),
-        _bench_inspector(1_000, repeats=1),
-        _bench_sqlite_contention(1, repeats=1),
-        _bench_sqlite_contention(4, repeats=1),
-        _bench_sqlite_contention(8, repeats=1),
-        _bench_mcp_roundtrip(pad_bytes=0, repeats=1),
-        _bench_mcp_roundtrip(pad_bytes=60_000, repeats=1),
-        _bench_mcp_client_large_read(repeats=1),
-        _bench_cli_help_cold(repeats=3),
-        _bench_cli_help_inprocess(repeats=2),
-        _bench_calibration(repeats=1),
+        _bench_bootstrap(30, repeats=fast),
+        _bench_bootstrap(300, repeats=fast),
+        _bench_bootstrap(3000, repeats=slow),
+        _bench_normalize(1_000, repeats=fast),
+        _bench_normalize(5_000, repeats=fast),
+        _bench_normalize(20_000, repeats=fast),
+        _bench_unique_shingles(1_000, repeats=fast),
+        _bench_unique_shingles(5_000, repeats=fast),
+        _bench_unique_shingles(20_000, repeats=fast),
+        _bench_matched_splits(1_000, repeats=fast),
+        _bench_matched_splits(5_000, repeats=fast),
+        _bench_matched_splits(20_000, repeats=fast),
+        _bench_repeated_lookups(1_000, lookups=50, repeats=fast),
+        _bench_repeated_lookups(5_000, lookups=20, repeats=fast),
+        _bench_repeated_lookups(20_000, lookups=5, repeats=slow),
+        _bench_inspector(10, repeats=fast),
+        _bench_inspector(100, repeats=fast),
+        _bench_inspector(1_000, repeats=fast),
+        _bench_sqlite_contention(1, repeats=fast),
+        _bench_sqlite_contention(4, repeats=slow),
+        _bench_sqlite_contention(8, repeats=slow),
+        _bench_mcp_roundtrip(pad_bytes=0, repeats=slow),
+        _bench_mcp_roundtrip(pad_bytes=60_000, repeats=slow),
+        _bench_mcp_client_large_read(repeats=slow),
+        _bench_cli_help_cold(repeats=fast),
+        _bench_cli_help_inprocess(repeats=fast),
+        _bench_calibration(repeats=fast),
     )
     pin = bootstrap_pin(n=30, n_resamples=_BOOTSTRAP_B, seed=_BOOTSTRAP_SEED)
     pin_small = bootstrap_pin(n=20, n_resamples=400, seed=_BOOTSTRAP_SEED)
@@ -606,10 +551,12 @@ def render_markdown(
         "",
         f"- git: `{git_head}`",
         f"- python: `{sys.version.split()[0]}`",
+        "- methodology: one untimed warmup, then median/min/max of timed repeats",
         f"- caveat: {_TRACEMALLOC_CAVEAT}",
         "",
-        "| Suite | Scale | Seconds | Peak Python alloc (bytes) | Top hotspot |",
-        "|---|---|---:|---:|---|",
+        "| Suite | Scale | Median (s) | Min (s) | Max (s) | Repeats "
+        "| Peak Python alloc (bytes) | Top hotspot |",
+        "|---|---|---:|---:|---:|---:|---:|---|",
     ]
     for record in records:
         top = ""
@@ -618,6 +565,7 @@ def render_markdown(
             top = f"{first['function']} ({first['cumtime']}s)"
         lines.append(
             f"| {record.name} | {record.scale} | {record.seconds:.6f} | "
+            f"{record.seconds_min:.6f} | {record.seconds_max:.6f} | {record.repeats} | "
             f"{record.tracemalloc_peak_bytes} | {top} |"
         )
     lines.extend(
@@ -644,6 +592,11 @@ def render_json(
         "git_head": git_head,
         "python": sys.version.split()[0],
         "tracemalloc_caveat": _TRACEMALLOC_CAVEAT,
+        "methodology": (
+            "One untimed warmup call, then median/min/max of timed repeats. "
+            "cProfile and tracemalloc run on separate passes. "
+            f"{_TRACEMALLOC_CAVEAT}"
+        ),
         "bootstrap_pins": pins,
         "results": [record.as_public_dict() for record in records],
     }
@@ -668,9 +621,17 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Also write JSON to this path (contents never include holdout text)",
     )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help=(
+            "Use one timed repeat per suite for rapid local runs. "
+            "Default fast/medium suites use repeats>=5 after a warmup."
+        ),
+    )
     args = parser.parse_args(argv)
     git_head = _git_head()
-    records, pins = run_suite()
+    records, pins = run_suite(quick=bool(args.quick))
     markdown = render_markdown(records, pins=pins, git_head=git_head)
     payload = render_json(records, pins=pins, git_head=git_head)
     if args.json_out is not None:

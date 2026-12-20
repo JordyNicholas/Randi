@@ -177,6 +177,125 @@ def test_run_github_summary_contract_error_exits_2_without_traceback(
     assert "Traceback" not in captured.err
 
 
+def test_run_rejects_empty_and_unclosed_commands(tmp_path: Path) -> None:
+    paths = _prepare(tmp_path, n=2)
+    empty = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--baseline",
+            "   ",
+            "--candidate",
+            paths["candidate"],
+        ]
+    )
+    assert empty == 2
+    unclosed = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--baseline",
+            "python 'unterminated",
+            "--candidate",
+            paths["candidate"],
+        ]
+    )
+    assert unclosed == 2
+
+
+def test_run_rejects_invalid_set_env(tmp_path: Path) -> None:
+    paths = _prepare(tmp_path, n=2)
+    missing_eq = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--baseline",
+            paths["baseline"],
+            "--candidate",
+            paths["candidate"],
+            "--set-env",
+            "NOVALUE",
+        ]
+    )
+    assert missing_eq == 2
+    empty_name = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--baseline",
+            paths["baseline"],
+            "--candidate",
+            paths["candidate"],
+            "--set-env",
+            "=value",
+        ]
+    )
+    assert empty_name == 2
+
+
+def test_run_pass_env_and_set_env_reach_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.run_support import ENV_DUMP_SCRIPT
+
+    monkeypatch.setenv("DEMO_PASS_ME", "visible-value")
+    vault = write_vault(tmp_path / "vault.jsonl", 1)
+    config = write_policy(tmp_path / "gate.toml", min_cases=1)
+    baseline = write_script(tmp_path, "baseline.py", BASELINE_SCRIPT)
+    candidate = write_script(tmp_path, "env_dump.py", ENV_DUMP_SCRIPT)
+    code = main(
+        [
+            "run",
+            "--vault",
+            str(vault),
+            "--query-state",
+            str(tmp_path / "q.sqlite"),
+            "--baseline",
+            python_command(baseline),
+            "--candidate",
+            python_command(candidate),
+            "--config",
+            str(config),
+            "--pass-env",
+            "DEMO_PASS_ME, UNUSED_SKIP",
+            "--set-env",
+            "DEMO_SET_ME=from-flag",
+            "--timeout",
+            "10",
+        ]
+    )
+    assert code in {0, 10, 20}
+    dumped = json.loads((tmp_path / "env.json").read_text(encoding="utf-8"))
+    assert dumped["DEMO_PASS_ME"] == "visible-value"
+    assert dumped["DEMO_SET_ME"] == "from-flag"
+
+
+def test_run_defaults_query_state_beside_vault(tmp_path: Path) -> None:
+    paths = _prepare(tmp_path, n=2)
+    write_policy(Path(paths["config"]), min_cases=2)
+    code = main(
+        [
+            "run",
+            "--vault",
+            paths["vault"],
+            "--baseline",
+            paths["baseline"],
+            "--candidate",
+            paths["candidate"],
+            "--config",
+            paths["config"],
+            "--timeout",
+            "10",
+        ]
+    )
+    assert code in {0, 10, 20}
+    assert Path(paths["vault"] + ".queries.sqlite").is_file()
+
+
 def test_run_help_mentions_isolation(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc_info:
         main(["run", "--help"])

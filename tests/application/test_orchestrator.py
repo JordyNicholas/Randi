@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import warnings
 from pathlib import Path
 
 from tests.run_support import (
@@ -53,6 +55,16 @@ def test_orchestrator_approves_improvement(tmp_path: Path) -> None:
     )
     assert report.decision == "APPROVE"
     assert vault.query_count() == 1
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        gc.collect()
+        leftover = [
+            warning
+            for warning in caught
+            if issubclass(warning.category, ResourceWarning)
+            and "unclosed database" in str(warning.message)
+        ]
+        assert leftover == []
 
 
 def test_cache_hit_skips_candidate_process(tmp_path: Path) -> None:

@@ -39,6 +39,19 @@ def test_rejects_variant_mismatch(tmp_path: Path) -> None:
         JsonlSource(path, variant="candidate").load()
 
 
+def test_malformed_jsonl_error_is_content_free(tmp_path: Path) -> None:
+    sentinel = "SEALED_HOLDOUT_JSONL_SENTINEL_9afa"
+    path = tmp_path / "leaky.jsonl"
+    path.write_text("{not-json " + sentinel + "\n", encoding="utf-8")
+    with pytest.raises(ContractError, match="invalid JSON") as exc_info:
+        JsonlSource(path, variant="baseline").load()
+    message = str(exc_info.value)
+    assert sentinel not in message
+    assert "{not-json" not in message
+    assert "line 1" in message
+    assert "Traceback" not in message
+
+
 def test_rejects_invalid_json_and_schema(tmp_path: Path) -> None:
     path = tmp_path / "bad.jsonl"
     path.write_text("{not-json\n", encoding="utf-8")
