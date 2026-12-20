@@ -79,6 +79,31 @@ def test_oversized_jsonl_fails_closed_without_traceback(
     assert "size limit" in captured.err
 
 
+def test_deeply_nested_json_is_contract_error_without_payload(tmp_path: Path) -> None:
+    path = tmp_path / "nested.jsonl"
+    path.write_text("[" * 2000 + "0" + "]" * 2000 + "\n", encoding="utf-8")
+    with pytest.raises(ContractError) as exc_info:
+        JsonlSource(path, variant="baseline").load()
+    message = str(exc_info.value)
+    assert "[" * 20 not in message
+    assert "Traceback" not in message
+
+
+def test_json_loads_recursion_error_is_contract_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "row.jsonl"
+    path.write_text("{}\n", encoding="utf-8")
+
+    def boom(_text: str) -> object:
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr("randi.adapters.jsonl.json.loads", boom)
+    with pytest.raises(ContractError, match="invalid JSON") as exc_info:
+        JsonlSource(path, variant="baseline").load()
+    assert "Traceback" not in str(exc_info.value)
+
+
 def test_skips_blank_lines(tmp_path: Path) -> None:
     path = tmp_path / "rows.jsonl"
     row = case_result(case_id="alpha", variant="candidate")

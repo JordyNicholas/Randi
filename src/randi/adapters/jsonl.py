@@ -32,6 +32,8 @@ class JsonlSource:
                 raise ContractError(
                     f"{self._path}:{line_no}: invalid JSON: {exc}"
                 ) from exc
+            except RecursionError as exc:
+                raise ContractError(f"{self._path}:{line_no}: invalid JSON") from exc
             if not isinstance(payload, dict):
                 raise ContractError(
                     f"{self._path}:{line_no}: JSONL row must be an object"

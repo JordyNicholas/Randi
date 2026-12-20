@@ -190,13 +190,15 @@ def test_mcp_client_times_out_on_hung_server() -> None:
         stderr=subprocess.DEVNULL,
         shell=False,
     )
+    client = StdioMcpClient(proc, timeout_seconds=0.2)
     try:
-        client = StdioMcpClient(proc, timeout_seconds=0.2)
         with pytest.raises(McpClientError, match="timeout"):
             client.initialize()
     finally:
-        proc.kill()
-        proc.wait(timeout=5)
+        client.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_corrupt_budget_db_exits_with_structured_error(
@@ -314,8 +316,142 @@ def test_mcp_client_read_wraps_os_read_oserror(
         stdout.close()
 
 
+def test_mcp_client_json_loads_recursion_is_content_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr("examples.optimizer_demo.mcp_client.json.loads", boom)
+    payload = b'{"jsonrpc":"2.0","id":1,"result":{}}\n'
+    stdin_r, stdin_w = os.pipe()
+    stdout_r, stdout_w = os.pipe()
+    written = os.write(stdout_w, payload)
+    assert written == len(payload)
+    os.close(stdout_w)
+    stdin = os.fdopen(stdin_w, "wb", buffering=0)
+    stdout = os.fdopen(stdout_r, "rb", buffering=0)
+    proc = cast(subprocess.Popen[bytes], _DummyProc(stdin=stdin, stdout=stdout))
+    client = StdioMcpClient(proc, timeout_seconds=1.0, max_line_bytes=1024)
+    try:
+        with pytest.raises(McpClientError, match="json-rpc") as exc_info:
+            client.initialize()
+        message = str(exc_info.value)
+        assert "RecursionError" not in message
+        assert "too deep" not in message
+        assert "Traceback" not in message
+    finally:
+        stdin.close()
+        stdout.close()
+        os.close(stdin_r)
+
+
+def test_mcp_client_rejects_missing_pipes_and_invalid_limits() -> None:
+    with pytest.raises(McpClientError, match="pipes"):
+        StdioMcpClient(
+            cast(subprocess.Popen[bytes], _DummyProc(stdin=None, stdout=_DummyStdout()))
+        )
+    proc = cast(
+        subprocess.Popen[bytes],
+        _DummyProc(stdin=_BrokenCloseStdin(), stdout=_DummyStdout()),
+    )
+    with pytest.raises(McpClientError, match="timeout"):
+        StdioMcpClient(proc, timeout_seconds=float("nan"))
+    with pytest.raises(McpClientError, match="max frame"):
+        StdioMcpClient(proc, max_line_bytes=0)
+
+
+def test_mcp_client_tool_result_errors_are_content_free() -> None:
+    proc = cast(
+        subprocess.Popen[bytes],
+        _DummyProc(stdin=_BrokenCloseStdin(), stdout=_DummyStdout()),
+    )
+    client = StdioMcpClient(proc)
+
+    def request_with(payload: dict[str, object]) -> object:
+        def _fake(_method: str, _params: object = None) -> dict[str, object]:
+            return payload
+
+        return _fake
+
+    client._request = request_with({"content": []})  # type: ignore[method-assign]
+    with pytest.raises(McpClientError, match="invalid tool"):
+        client.budget_status()
+    client._request = request_with({"content": ["nope"]})  # type: ignore[method-assign]
+    with pytest.raises(McpClientError, match="invalid tool"):
+        client.budget_status()
+    client._request = request_with({"content": [{"text": 1}]})  # type: ignore[method-assign]
+    with pytest.raises(McpClientError, match="invalid tool"):
+        client.budget_status()
+    client._request = request_with(  # type: ignore[method-assign]
+        {"content": [{"text": "budget exceeded"}], "isError": True}
+    )
+    assert client.budget_status() == {
+        "isError": True,
+        "message": "budget exceeded",
+    }
+    client._request = request_with({"content": [{"text": "not-json"}]})  # type: ignore[method-assign]
+    with pytest.raises(McpClientError, match="invalid tool"):
+        client.budget_status()
+    client._request = request_with({"content": [{"text": "[1]"}]})  # type: ignore[method-assign]
+    with pytest.raises(McpClientError, match="invalid tool"):
+        client.budget_status()
+
+
+def test_mcp_client_rpc_error_and_non_object_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run(payload: bytes, matcher: str) -> None:
+        stdin_r, stdin_w = os.pipe()
+        stdout_r, stdout_w = os.pipe()
+        written = os.write(stdout_w, payload)
+        assert written == len(payload)
+        os.close(stdout_w)
+        stdin = os.fdopen(stdin_w, "wb", buffering=0)
+        stdout = os.fdopen(stdout_r, "rb", buffering=0)
+        proc = cast(subprocess.Popen[bytes], _DummyProc(stdin=stdin, stdout=stdout))
+        client = StdioMcpClient(proc, timeout_seconds=1.0, max_line_bytes=1024)
+        try:
+            with pytest.raises(McpClientError, match=matcher):
+                client.initialize()
+        finally:
+            stdin.close()
+            stdout.close()
+            os.close(stdin_r)
+
+    run(b'{"jsonrpc":"2.0","id":1,"error":{"code":-1}}\n', "json-rpc error")
+    run(b'{"jsonrpc":"2.0","id":1,"result":[]}\n', "invalid json-rpc result")
+    run(b"[1]\n", "invalid json-rpc")
+
+
 def test_mcp_client_close_handles_broken_pipe() -> None:
-    proc = _DummyProc(stdin=_BrokenCloseStdin(), stdout=_DummyStdout())
+    proc = _DummyProc(stdin=_BrokenCloseStdin(), stdout=_BrokenCloseStdout())
+    client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
+    client.close()
+    assert proc.wait_calls == 1
+
+
+def test_mcp_client_rejects_oversized_frame_with_newline() -> None:
+    payload = b"x" * 32 + b"\n"
+    client, stdin, stdout = _client_with_stdout(payload, max_line_bytes=8)
+    try:
+        with pytest.raises(McpClientError, match="frame"):
+            _read_one_frame(client)
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_client_close_timeout_then_wait_oserror() -> None:
+    proc = _TimeoutThenOsErrorProc()
+    client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
+    client.close()
+    assert proc.killed is True
+    assert proc.wait_calls == 2
+
+
+def test_mcp_client_close_swallows_wait_oserror() -> None:
+    proc = _WaitOsErrorProc()
     client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
     client.close()
     assert proc.wait_calls == 1
@@ -367,6 +503,56 @@ class _DummyProc:
 class _DummyStdout:
     def fileno(self) -> int:
         return -1
+
+    def close(self) -> None:
+        return None
+
+
+class _BrokenCloseStdout:
+    def fileno(self) -> int:
+        return -1
+
+    def close(self) -> None:
+        raise BrokenPipeError
+
+
+class _TimeoutThenOsErrorProc:
+    def __init__(self) -> None:
+        self.stdin = _BrokenCloseStdin()
+        self.stdout = _DummyStdout()
+        self.wait_calls = 0
+        self.killed = False
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        self.wait_calls += 1
+        if self.wait_calls == 1:
+            raise subprocess.TimeoutExpired(cmd="randi-mcp", timeout=5)
+        raise OSError("ECHILD")
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def poll(self) -> int | None:
+        return None
+
+
+class _WaitOsErrorProc:
+    def __init__(self) -> None:
+        self.stdin = _BrokenCloseStdin()
+        self.stdout = _DummyStdout()
+        self.wait_calls = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        self.wait_calls += 1
+        raise OSError("ECHILD")
+
+    def kill(self) -> None:
+        return None
+
+    def poll(self) -> int | None:
+        return 0
 
 
 class _BrokenWriteStdin:

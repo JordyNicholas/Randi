@@ -207,3 +207,142 @@ def test_budget_db_does_not_store_holdout_text(tmp_path: Path) -> None:
     assert b"UNIQUE_HOLDOUT" not in raw
     assert b"case_id" not in raw
     assert BUDGET_SCHEMA_VERSION == 2
+
+
+def test_deleted_budget_row_fails_closed_on_snapshot(tmp_path: Path) -> None:
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=2)
+    conn = sqlite3.connect(path)
+    conn.execute("DELETE FROM budget_state")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ContractError, match="missing"):
+        ledger.snapshot()
+
+
+def test_invalid_last_kind_and_score_fail_closed(tmp_path: Path) -> None:
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=2)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE budget_state SET last_kind = ?", ("not-a-kind",))
+    conn.commit()
+    conn.close()
+    with pytest.raises(ContractError, match="schema"):
+        ledger.snapshot()
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "UPDATE budget_state SET last_kind = NULL, last_released_score = ?",
+        ("abc",),
+    )
+    conn.commit()
+    conn.close()
+    with pytest.raises(ContractError, match="schema"):
+        ledger.snapshot()
+
+
+def test_transact_rejects_invalid_budget_mutation(tmp_path: Path) -> None:
+    from randi.domain.adaptive import BudgetSnapshot, ReleaseDecision, ReleaseKind
+
+    ledger = _ledger(tmp_path / "budget.sqlite", max_budget=2)
+
+    def decide(state: BudgetSnapshot) -> ReleaseDecision:
+        return ReleaseDecision(
+            kind=ReleaseKind.VISIBLE,
+            budget_remaining=state.remaining,
+            budget_consumed_this_query=1,
+            mechanism=state.mechanism,
+            next_consumed=state.consumed,
+        )
+
+    with pytest.raises(ContractError, match="invalid budget"):
+        ledger.transact(decide)
+
+
+def test_transact_rejects_wrong_next_consumed_and_mechanism(tmp_path: Path) -> None:
+    from randi.domain.adaptive import BudgetSnapshot, ReleaseDecision, ReleaseKind
+
+    ledger = _ledger(tmp_path / "budget.sqlite", max_budget=2)
+
+    def wrong_consumed(state: BudgetSnapshot) -> ReleaseDecision:
+        return ReleaseDecision(
+            kind=ReleaseKind.VISIBLE,
+            budget_remaining=state.remaining,
+            budget_consumed_this_query=0,
+            mechanism=state.mechanism,
+            next_consumed=state.consumed + 1,
+        )
+
+    with pytest.raises(ContractError, match="invalid budget"):
+        ledger.transact(wrong_consumed)
+
+    def wrong_mechanism(state: BudgetSnapshot) -> ReleaseDecision:
+        return ReleaseDecision(
+            kind=ReleaseKind.VISIBLE,
+            budget_remaining=state.remaining,
+            budget_consumed_this_query=0,
+            mechanism=MechanismKind.LADDER,
+            next_consumed=state.consumed,
+        )
+
+    with pytest.raises(ContractError, match="mechanism"):
+        ledger.transact(wrong_mechanism)
+
+
+def test_snapshot_maps_sqlite_error_when_table_dropped(tmp_path: Path) -> None:
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=2)
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE budget_state")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ContractError, match="cannot read"):
+        ledger.snapshot()
+
+
+def test_transact_reraises_non_sqlite_exceptions(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path / "budget.sqlite", max_budget=2)
+
+    def boom(_state: object) -> object:
+        raise RuntimeError("decide failed")
+
+    with pytest.raises(RuntimeError, match="decide failed"):
+        ledger.transact(boom)  # type: ignore[arg-type]
+
+
+def test_transact_maps_sqlite_error_after_drop(tmp_path: Path) -> None:
+    from randi.domain.adaptive import BudgetSnapshot, ReleaseDecision, ReleaseKind
+
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=2)
+
+    def drop_then_ok(state: BudgetSnapshot) -> ReleaseDecision:
+        conn = sqlite3.connect(path)
+        conn.execute("DROP TABLE budget_state")
+        conn.commit()
+        conn.close()
+        return ReleaseDecision(
+            kind=ReleaseKind.VISIBLE,
+            budget_remaining=state.remaining,
+            budget_consumed_this_query=0,
+            mechanism=state.mechanism,
+            next_consumed=state.consumed,
+        )
+
+    with pytest.raises(ContractError, match="cannot update"):
+        ledger.transact(drop_then_ok)
+
+
+def test_as_float_rejects_bool_and_accepts_int() -> None:
+    from randi.adapters.sqlite_budget import _as_float, _rollback  # type: ignore[reportPrivateUsage]
+
+    assert _as_float(3) == 3.0
+    with pytest.raises(ContractError, match="schema"):
+        _as_float(True)
+    with pytest.raises(ContractError, match="schema"):
+        _as_float("1.5")
+
+    class BoomConn:
+        def rollback(self) -> None:
+            raise sqlite3.Error("already closed")
+
+    _rollback(BoomConn())  # type: ignore[arg-type]

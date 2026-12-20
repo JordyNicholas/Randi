@@ -268,6 +268,42 @@ def test_rejects_non_https_api_base() -> None:
         validate_api_base("https://user:pass@api.github.com")
 
 
+def test_invalid_utf8_api_body_is_content_free() -> None:
+    http = FakeHttp([GitHubHttpResponse(status=200, body=b"\xff\xfe")])
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=1,
+        http=http,
+        sticky_comment=True,
+    )
+    with pytest.raises(ContractError, match="invalid") as exc_info:
+        reporter.upsert_sticky_comment(sample_gate_report())
+    assert TOKEN not in str(exc_info.value)
+
+
+def test_json_loads_recursion_error_is_content_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(_text: object) -> object:
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr("randi.adapters.github_reporter.json.loads", boom)
+    http = FakeHttp([GitHubHttpResponse(status=200, body=b"[]")])
+    reporter = GitHubReporter(
+        token=TOKEN,
+        repository="JordyNicholas/Randi",
+        pr_number=1,
+        http=http,
+        sticky_comment=True,
+    )
+    with pytest.raises(ContractError, match="invalid") as exc_info:
+        reporter.upsert_sticky_comment(sample_gate_report())
+    assert "RecursionError" not in str(exc_info.value)
+    assert "too deep" not in str(exc_info.value)
+    assert TOKEN not in str(exc_info.value)
+
+
 def test_errors_do_not_include_response_bodies() -> None:
     http = FakeHttp(
         [GitHubHttpResponse(status=500, body=b'{"message":"internal-holdout"}')]

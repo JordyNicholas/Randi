@@ -30,5 +30,7 @@ Feature: Invalid vault fingerprint min_hits fail closed
       | 33  |
       | 1.5 |
       | "abc" |
+      | "5" |
+      | 5.0 |
       | true |
       | false |

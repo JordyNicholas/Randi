@@ -31,6 +31,11 @@ CF_CHARS = (
     "\u00ad",
     "\u2060",
 )
+INVISIBLE_NON_CF = (
+    "\u034f",
+    "\ufe0e",
+    "\ufe0f",
+)
 _DECISION_RANK: dict[Decision, int] = {
     "APPROVE": 0,
     "INCONCLUSIVE": 1,

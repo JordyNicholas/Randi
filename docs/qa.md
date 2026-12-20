@@ -16,8 +16,11 @@ CI runs the coverage command with `--cov-fail-under` (see
 laptop can iterate without matching CI's measured baseline.
 
 Hypothesis uses the `ci` profile from `tests/conftest.py`:
-`derandomize=True`, `max_examples=50`, no deadline. Override with
-`HYPOTHESIS_PROFILE=dev` if you load that profile yourself.
+`derandomize=True`, `max_examples=50`, no deadline. Set
+`HYPOTHESIS_PROFILE=dev` to load the `dev` profile (`max_examples=100`).
+
+Performance methodology, `tracemalloc` caveats, and before/after timings
+live in [performance.md](performance.md).
 
 ## Property, stateful, stress, and adversarial suites
 
