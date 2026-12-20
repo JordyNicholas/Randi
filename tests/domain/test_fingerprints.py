@@ -24,6 +24,7 @@ from randi.domain.fingerprints import (
     load_hmac_key_from_env,
     matched_splits,
     normalize_text,
+    tokenize,
 )
 from randi.domain.paths import read_text_limited
 
@@ -187,3 +188,61 @@ def test_leak_substring_helper() -> None:
     fps = build_vault_fingerprints((("holdout", HOLDOUT_TEXT),), KEY)
     serialized = json.dumps(fps.model_dump(mode="json"))
     assert not leak_substrings_in_output([HOLDOUT_TEXT], serialized)
+
+
+def _invalid_min_hits_payload(min_hits: object) -> dict[str, object]:
+    split_digests: dict[str, list[str]] = {
+        "holdout": [],
+        "canary": [],
+        "visible": [],
+    }
+    return {
+        "schema_version": 1,
+        "shingle_size": 5,
+        "min_hits": min_hits,
+        "split_digests": split_digests,
+    }
+
+
+@pytest.mark.parametrize("min_hits", [0, -1, 33, 1.5, "abc"])
+def test_model_validate_json_rejects_invalid_min_hits(min_hits: object) -> None:
+    with pytest.raises(ValidationError):
+        VaultFingerprints.model_validate_json(
+            json.dumps(_invalid_min_hits_payload(min_hits))
+        )
+
+
+@pytest.mark.parametrize("min_hits", [0, -1, 33, 1.5, "abc"])
+def test_load_rejects_invalid_min_hits(tmp_path: Path, min_hits: object) -> None:
+    dest = tmp_path / "fps.json"
+    dest.write_text(
+        json.dumps(_invalid_min_hits_payload(min_hits)),
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="schema"):
+        VaultFingerprints.load(dest)
+
+
+def test_matched_splits_tokenizes_each_text_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    original = tokenize
+
+    def counting(text: str) -> tuple[str, ...]:
+        calls.append(text)
+        return original(text)
+
+    monkeypatch.setattr("randi.domain.fingerprints.tokenize", counting)
+    fps = build_vault_fingerprints(
+        (
+            ("holdout", HOLDOUT_TEXT),
+            ("canary", CANARY_TEXT),
+            ("visible", VISIBLE_TEXT),
+        ),
+        KEY,
+        shingle_size=5,
+    )
+    calls.clear()
+    assert matched_splits(fps, KEY, HOLDOUT_TEXT) == ("holdout",)
+    assert calls == [HOLDOUT_TEXT]

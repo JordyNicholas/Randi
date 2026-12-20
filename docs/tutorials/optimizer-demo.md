@@ -18,7 +18,7 @@ not a run of Stanford DSPy or the GEPA paper's LLM mutator. See
 | Path | Who may read it |
 |---|---|
 | `examples/optimizer_demo/visible.jsonl` | Optimizer (untrusted). 8 synthetic invoices. |
-| `search.py` / `extract.py` / `mcp_client.py` | Untrusted. No vault path. `shell=False`. |
+| `search.py` / `extract.py` / `mcp_client.py` | Untrusted. No vault path. `shell=False`. `mcp_client.py` uses POSIX `select.select` on anonymous pipes (Unix-only; Windows `select` supports sockets, not pipes). |
 | `holdout_vault.jsonl` | Operator / `randi run` only. 32 sealed holdout cases. |
 | `run_demo.py` | Demo harness: starts `randi mcp` with `--holdout-score` bound, runs search, then `randi compare`. |
 
@@ -146,6 +146,11 @@ The untrusted/operator trust boundary in the demo is **in-process by
 convention**: `search.py` never receives the vault path or holdout score, and
 static tests (`tests/test_optimizer_demo.py`) check untrusted source text only.
 There is no OS-level sandbox between `run_demo.py` and `search.py`.
+
+The demo stdio client waits on the MCP child's stdout with `select.select`.
+That call is **POSIX-only**: it works on Linux and macOS anonymous pipes.
+Windows `select` accepts sockets only, so this demo is not a Windows stdio
+client.
 
 MCP `--holdout-score` is one aggregate bound at process start ([ADR 0009](../decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).
 A production DSPy loop that evaluates many candidates either starts a new MCP

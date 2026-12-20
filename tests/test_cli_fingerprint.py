@@ -299,3 +299,44 @@ def test_fingerprint_help_on_root(capsys: pytest.CaptureFixture[str]) -> None:
         main(["--help"])
     assert exc_info.value.code == 0
     assert "fingerprint" in capsys.readouterr().out.lower()
+
+
+@pytest.mark.parametrize("min_hits", ["0", "-1", "33", "abc", "1.5", "true"])
+def test_fingerprint_cli_rejects_invalid_min_hits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    min_hits: str,
+) -> None:
+    source = tmp_path / "phrases.jsonl"
+    source.write_text(
+        json.dumps({"split": "visible", "text": "zxqv visible sample nonce a1b2c3"})
+        + "\n",
+        encoding="utf-8",
+    )
+    dest = tmp_path / "out.json"
+    monkeypatch.setenv("RANDI_HMAC_KEY", KEY)
+    try:
+        code = main(
+            [
+                "fingerprint",
+                "--input",
+                str(source),
+                "--output",
+                str(dest),
+                "--hmac-key-env",
+                "RANDI_HMAC_KEY",
+                "--min-hits",
+                min_hits,
+            ]
+        )
+    except SystemExit as exc:
+        raw = exc.code
+        code = int(raw) if isinstance(raw, int) else 1
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert code == 2
+    assert "Traceback" not in combined
+    assert HOLDOUT_TEXT not in combined
+    assert KEY not in combined
+    assert not dest.exists()
