@@ -2,7 +2,7 @@
 
 How-to for *when* work lands. Product cut: [ADR 0001](decisions/0001-positioning-license-and-scope.md). Ports: [ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md).
 
-Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). M5 (this milestone) is the MCP server and adaptive holdout budget (FR-21). M6 is the optimizer consumer demo (FR-20).
+Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). **v0.3 (M5–M6) is complete:** MCP adaptive-budget oracle (FR-21) plus the optimizer consumer demo (FR-20).
 
 ## v0.1 (M0–M2) — deterministic core
 
@@ -48,18 +48,20 @@ Design review of `confident-ai/deepeval` 4.3.6 (`pyproject.toml`, commit `125713
 
 **Verified in M4 (was unverified #1):** GitHub Actions secrets are limited to 48 KB each ([Secrets reference](https://docs.github.com/en/actions/reference/security/secrets)). Check Runs may conclude `neutral` ([Create a check run](https://docs.github.com/en/rest/checks/runs)); a `neutral` conclusion is treated as success for dependent checks, which is a separate control from the Actions *job* exit code.
 
-## v0.3 — MCP budget (M5) then optimizer demo (M6)
+## v0.3 — MCP budget (M5) and optimizer consumer demo (M6)
 
-### M5 — MCP server, aggregates only, Thresholdout/Ladder budget (this milestone)
+### M5 — MCP server, aggregates only, Thresholdout/Ladder budget
 
 * `randi mcp`: stdio JSON-RPC 2.0 (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`).
 * Tools: `budget_status`, `adaptive_query` (`visible_score` only), `gate_summary`. Operator binds `--budget-db`, `--mechanism`, `--holdout-score` / `--holdout-results`, optional `--config` / `--vault` at startup. Callers cannot pass vault paths or runner commands.
 * Domain Thresholdout (arXiv:1506.02629 Algorithm 1) and Ladder (arXiv:1502.04585). SQLite budget ledger is atomic, monotonic, and fail-closed.
 * Honesty caveats (not a DP theorem): [ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md).
 
-### M6 — optimizer consumer demo (next)
+### M6 — optimizer consumer demo (this milestone)
 
-* Demo/consumer optimizer loop (DSPy/GEPA). The gate still only judges; it does not propose the change. The optimizer is expected to call M5 MCP tools rather than reading holdout text.
+* Demo/consumer optimizer loop under `examples/optimizer_demo/` (DSPy/GEPA *style*, no `dspy`/`gepa` runtime dependency). The gate still only judges; it does not propose the change ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
+* Untrusted search sees `visible.jsonl` + MCP aggregates only. Two trajectories: generalizing config → `APPROVE`; visible-only memorizer → MCP budget exhausted and `BLOCK`.
+* Tutorial: [tutorials/optimizer-demo.md](tutorials/optimizer-demo.md).
 
 LangGraph is not part of the core. If a demo uses it, it is optional orchestration.
 

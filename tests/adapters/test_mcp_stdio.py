@@ -295,6 +295,29 @@ def test_oversized_line_without_newline_is_parse_error(tmp_path: Path) -> None:
     assert len(stdout.getvalue()) < 10_000
 
 
+def test_overlong_line_does_not_swallow_the_next_jsonrpc_request(
+    tmp_path: Path,
+) -> None:
+    """P7: drain must stop at the first newline, not read(chunk) past it."""
+    server = _server(tmp_path)
+    stdin = BytesIO()
+    overlong = b"{" + b"a" * (MAX_JSONRPC_LINE_BYTES + 10)
+    stdin.write(overlong + b"\n")
+    stdin.write(json.dumps(initialize_request(), ensure_ascii=True).encode() + b"\n")
+    stdin.seek(0)
+    stdout = BytesIO()
+    server.serve(stdin, stdout)
+    responses = [
+        object_dict(json.loads(line))
+        for line in stdout.getvalue().decode().splitlines()
+    ]
+    assert len(responses) == 2
+    assert object_dict(responses[0]["error"])["code"] == PARSE_ERROR
+    result = object_dict(responses[1]["result"])
+    assert "serverInfo" in result
+    assert object_dict(result["serverInfo"])["name"] == "randi"
+
+
 def test_budget_zero_rejects_exact_match_visible_score(tmp_path: Path) -> None:
     server = _server(tmp_path, holdout_score=0.50, threshold=0.05, max_budget=1)
     responses = exchange_mcp(

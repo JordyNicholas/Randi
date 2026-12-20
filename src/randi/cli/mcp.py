@@ -6,8 +6,6 @@ import argparse
 import sys
 from pathlib import Path
 
-from pydantic import ValidationError
-
 from randi import __version__
 from randi.adapters.jsonl import JsonlSource
 from randi.adapters.mcp_stdio import McpStdioServer
@@ -108,23 +106,54 @@ def configure_mcp_parser(parser: argparse.ArgumentParser) -> None:
     )
 
 
+_PUBLIC_STARTUP_MESSAGES: frozenset[str] = frozenset(
+    {
+        "max_budget must be >= 1",
+        "--eta is only valid with --mechanism ladder",
+        "--eta is required with --mechanism ladder",
+        "exactly one of --holdout-score or --holdout-results is required",
+        "cannot load holdout results",
+        "path contains a null byte",
+        "holdout aggregate is unavailable",
+        "threshold must be a finite number",
+        "sigma must be a finite number",
+        "eta must be a finite number",
+        "holdout_score must be a finite number",
+        "threshold exceeds bounds",
+        "sigma exceeds bounds",
+        "eta exceeds bounds",
+        "holdout_score exceeds bounds",
+        "cannot initialize budget",
+        "cannot read budget",
+        "cannot update budget",
+        "cannot open budget",
+        "cannot use budget",
+        "budget schema mismatch",
+        "budget state is missing",
+        "budget mechanism mismatch",
+        "invalid request",
+        "budget exhausted",
+        "internal error",
+    }
+)
+
+
 def run_mcp(args: argparse.Namespace) -> int:
     try:
         server = build_mcp_server(args)
         return server.serve(sys.stdin.buffer, sys.stdout.buffer)
-    except (ContractError, ValidationError, OSError, ValueError) as exc:
+    except Exception as exc:
         print(_startup_error(exc), file=sys.stderr)
         return 2
 
 
 def _startup_error(exc: BaseException) -> str:
-    """Operator-facing stderr without vault, config, or budget file paths."""
-    if isinstance(exc, OSError):
-        return f"error: {public_error_message(exc)}"
-    text = str(exc)
-    if "/" in text or "\\" in text:
-        return f"error: {public_error_message(exc)}"
-    return f"error: {text}"
+    """Operator-facing stderr: closed allowlist, never paths or exception types."""
+    if isinstance(exc, (ContractError, ValueError)):
+        text = str(exc)
+        if text in _PUBLIC_STARTUP_MESSAGES:
+            return f"error: {text}"
+    return f"error: {public_error_message(exc)}"
 
 
 def build_mcp_server(args: argparse.Namespace) -> McpStdioServer:

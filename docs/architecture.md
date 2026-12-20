@@ -1,6 +1,6 @@
 # Architecture
 
-Randi is a hexagonal (ports-and-adapters) promotion gate. The domain is a pure function from paired eval results + tamper findings + policy to a verdict. I/O lives in adapters. Driving adapters (CLI, including trusted `randi run`, the thin GitHub Action in M4, and `randi mcp` in M5) call the same domain.
+Randi is a hexagonal (ports-and-adapters) promotion gate. The domain is a pure function from paired eval results + tamper findings + policy to a verdict. I/O lives in adapters. Driving adapters (CLI, including trusted `randi run`, the thin GitHub Action in M4, and `randi mcp` in M5) call the same domain. v0.3 optimizer loops are **consumers** under `examples/optimizer_demo/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
 This document is **explanation** (Diátaxis). Binding decisions are in [docs/decisions/](decisions/). Requirements IDs are in [requirements.md](requirements.md).
 
@@ -22,6 +22,7 @@ Gradual ports ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-port
 * **M3:** `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache` ([ADR 0007](decisions/0007-trusted-execution-boundary.md))
 * **M4:** `GitHubReporter` ([ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md))
 * **M5:** `BudgetLedger` ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md))
+* **M6:** no new port — optimizer demo consumes CLI/MCP ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md))
 
 ## Data flow (target)
 
@@ -47,7 +48,7 @@ flowchart LR
 
 `randi compare` still reads two eval-result sources that already exist (JSONL or DeepEval **import** JSON) and is for **local or `visible` runs**. Importing JSON produced *inside* a PR is not a trusted holdout path ([ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md)). `randi run` is the trusted path: `HoldoutVault` → isolated `AppRunner` (k trials) → `Scorer` (`json-exact` or `DeepEvalRunAdapter`) → `ResultCache` → paired stats → `Policy`. The GitHub Action calls `randi check-github-event` before any holdout step, then `compare`/`run`, then `GitHubReporter` / `randi github-exit`. Optional `--diff` / `--changed-files` plus `VaultFingerprints` run `ChangeInspector` without giving it plaintext holdout. DeepEval import schema: [reference/deepeval-import.md](reference/deepeval-import.md). Fingerprints: [reference/vault-fingerprints.md](reference/vault-fingerprints.md).
 
-## Domain snapshot (M1–M5)
+## Domain snapshot (M1–M6)
 
 See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [ADR 0004](decisions/0004-pure-python-statistical-core.md).
 
@@ -60,6 +61,7 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * Trusted execution (M3): scrubbed `SubprocessAppRunner`, digest-keyed `SqliteCache`, `JsonlHoldoutVault` query counter, `json-exact` scorer. `SealedCase` stays inside the trusted orchestrator and is never rendered.
 * M4: `GitHubReporter` (step summary, sticky PR comment, optional Check Run), fail-closed fork policy, optional `DeepEvalRunAdapter` (`--scorer deepeval`).
 * M5: stdio JSON-RPC 2.0 MCP (`randi mcp`) exposes `budget_status`, `adaptive_query`, and `gate_summary` only. Thresholdout and The Ladder live in `domain/`; the SQLite budget ledger is atomic and fail-closed. Responses are aggregates only ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).
+* M6: `examples/optimizer_demo/` is a DSPy/GEPA-style consumer. It is not imported by `src/randi/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
 ## Verdicts
 
@@ -71,10 +73,10 @@ CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/i
 
 ## Security boundaries
 
-[ADR 0006](decisions/0006-change-inspector-and-security-controls.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md), [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md), and [ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md): origin-aware inspection, HMAC-SHA256 vault fingerprints (no plaintext holdout to the inspector), pinned Action SHAs, `shell=False`, scrubbed candidate subprocess, digest-keyed SQLite cache, fail-closed vault query counter, Markdown escaping, `gate.toml` path checks, fail-closed fork policy, aggregates-only GitHub reporting, operator-bound MCP with a Thresholdout/Ladder query budget. Milestone security audits live **outside** this repo.
+[ADR 0006](decisions/0006-change-inspector-and-security-controls.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md), [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), and [ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md): origin-aware inspection, HMAC-SHA256 vault fingerprints (no plaintext holdout to the inspector), pinned Action SHAs, `shell=False`, scrubbed candidate subprocess, digest-keyed SQLite cache, fail-closed vault query counter, Markdown escaping, `gate.toml` path checks, fail-closed fork policy, aggregates-only GitHub reporting, operator-bound MCP with a Thresholdout/Ladder query budget, optimizer loops outside the core. Milestone security audits live **outside** this repo.
 
 ## What is not in the core
 
-* DSPy / GEPA / LangGraph (demo or v0.3 optimizer loop only).
+* DSPy / GEPA / LangGraph (demo consumer only; [ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 * DeepEval as a runtime dependency of the core (`DeepEvalImportAdapter` reads JSON only; `DeepEvalRunAdapter` lazy-imports `deepeval` or uses injected metrics).
 * NumPy / SciPy at runtime (dev/test cross-checks only).
