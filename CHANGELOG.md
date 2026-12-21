@@ -7,22 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+Alpha cut of Holm–Bonferroni guardrails and pre-declared slices, auditable
+holdout vault epochs, zero-dep artifact importers, bounded trusted-run
+concurrency, and loopback MCP Streamable HTTP (PRs #15–#21). Runtime remains
+the Python standard library plus `pydantic>=2.0`.
+
 ### Added
 
+- Holm–Bonferroni multiple-testing correction in two families: global
+  `guardrail_metrics` and pre-declared `slices` (each with its own
+  alpha, default `0.05`). Combined bound
+  `FWER_total <= alpha_guardrails + alpha_slices` by Boole's inequality
+  ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md),
+  PRs #15–#16). Defaults: `min_slice_n = 20` (validation floor `10`),
+  `strict_slices = False` (insufficient n is a warning; `True` is
+  fail-closed `INCONCLUSIVE`). Undeclared slice tags are ignored.
+- `randi vault rotate` and `randi vault epochs`: monotonic `epoch_id`,
+  fresh HMAC key, isolated query/adaptive budget, digest-only ledger,
+  fail-closed overlap unless `--allow-overlap --reason`
+  ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md),
+  PRs #15–#16).
 - Zero-dep artifact importers: `randi import promptfoo`,
   `randi import openai-evals`, and `randi import ragas` map static
   JSON/JSONL/CSV exports to paired `CaseResult` JSONL without adding
   runtime dependencies
-  ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
-  Explicit `case_id` is required; optional `--slice-field` feeds
-  pre-declared slices.
+  ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md),
+  PRs #17, #19). Explicit `case_id` is required; optional `--slice-field`
+  feeds pre-declared slices. Shared DoS/path controls: byte, line,
+  nesting, and int-digit caps; content-free errors.
 - Bounded trusted-run concurrency: `randi run --max-workers` (`1..32`,
   default `1`) uses stdlib `ThreadPoolExecutor` and sorts results by
   `(case_id, variant, trial)` so the gate verdict matches sequential
-  execution ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)).
+  execution
+  ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md),
+  PRs #20–#21). Preserves `env_scrub` isolation; records `latency_ms` /
+  `cost_usd` when finite and non-negative.
 - Loopback MCP Streamable HTTP: `randi mcp --transport http` on
-  `127.0.0.1` / `::1` only (SEP-3609 stateless JSON `POST /mcp`). Stdio
-  remains the default transport.
+  `127.0.0.1` / `::1` only (SEP-3609 stateless JSON `POST /mcp`,
+  `BoundedSemaphore(64)`). Stdio remains the default transport.
+
+### Changed
+
+- Package version `0.4.0`.
 
 ### Security
 
@@ -121,5 +149,6 @@ Initial anti-Goodhart promotion gate core (PRs #1–#3).
   `DeepEvalImportAdapter`, and the synthetic structured-extraction demo
   (PR #3).
 
-[Unreleased]: https://github.com/JordyNicholas/Randi/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/JordyNicholas/Randi/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/JordyNicholas/Randi/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/JordyNicholas/Randi/releases/tag/v0.3.0

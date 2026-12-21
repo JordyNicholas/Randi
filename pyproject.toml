@@ -1,6 +1,6 @@
 [project]
 name = "randi"
-version = "0.3.0"
+version = "0.4.0"
 description = "Anti-Goodhart promotion gate for LLM apps."
 readme = "README.md"
 license = "Apache-2.0"

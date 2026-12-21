@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Alpha **v0.3.0**. **M5–M6 is complete.** **v0.4 M1** adds Holm–Bonferroni guardrails and pre-declared slices ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) plus auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **v0.4 M2** adds zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas importers ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)). **v0.4 M3** adds bounded `randi run --max-workers` concurrency and loopback `randi mcp --transport http` ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)). M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
+Alpha **v0.4.0**. **v0.4 M1–M3 is complete:** Holm–Bonferroni guardrails and pre-declared slices ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) plus auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)); zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas importers ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)); bounded `randi run --max-workers` and loopback `randi mcp --transport http` ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)). M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
 uv sync --locked
@@ -88,6 +88,8 @@ uv run randi compare --baseline b.json --candidate c.json --source-format deepev
 ```
 
 `--hmac-key-env` names an environment variable. The secret itself is never a CLI flag.
+
+`--config gate.toml` may declare two Holm–Bonferroni families ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)): `guardrail_metrics` with `guardrail_alpha` (default `0.05`), and pre-declared `slices` with `slice_alpha` (default `0.05`), `min_slice_n = 20` (validation floor `10`), and `strict_slices = false`. Undeclared tags on `CaseResult.slices` are ignored. Insufficient slice n is a warning by default; `strict_slices = true` is fail-closed `INCONCLUSIVE`.
 
 Exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/infra. `--strict` maps `10→20`; `--allow-inconclusive` maps `10→0`. `--format github` plus `--github-summary` / `--github-pr-comment` / `--github-check-run` publish aggregates only (no holdout text).
 
@@ -180,9 +182,7 @@ uv run python examples/optimizer_demo/run_demo.py --trajectory overfit --tmp /tm
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
 | **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4:** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
 | **v0.3.0** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6:** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
-| **v0.4 M1** | Holm–Bonferroni guardrail/slice families ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)); auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)) |
-| **v0.4 M2** | Zero-dep Promptfoo / OpenAI Evals JSONL / Ragas importers (`randi import`, [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)) |
-| **v0.4 M3** (this tree) | Bounded `--max-workers` concurrency and loopback `randi mcp --transport http` ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)) |
+| **v0.4.0** | **M1:** Holm–Bonferroni guardrail/slice families ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)); auditable holdout vault epochs (`randi vault rotate` / `epochs`, [ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **M2:** zero-dep Promptfoo / OpenAI Evals JSONL / Ragas importers (`randi import`, [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)). **M3:** bounded `randi run --max-workers` and loopback `randi mcp --transport http` ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 
@@ -190,7 +190,7 @@ Details: [docs/roadmap.md](docs/roadmap.md).
 
 Hexagonal layout under `src/randi/`: `domain/`, `ports/`, `adapters/`, `application/`, `cli/`.
 
-v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`. M5 adds `BudgetLedger`. M6 is a consumer demo only ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), [ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)).
+v0.1 ports: `EvalResultSource`, `ChangeInspector`, `Reporter`. M3 adds `AppRunner`, `Scorer`, `HoldoutVault`, `ResultCache`. M4 adds `GitHubReporter`. M5 adds `BudgetLedger`. M6 is a consumer demo only. v0.4 adds Holm–Bonferroni families, vault epochs, zero-dep importers, `--max-workers`, and loopback MCP HTTP ([ADR 0002](docs/decisions/0002-hexagonal-architecture-and-gradual-ports.md), [ADR 0007](docs/decisions/0007-trusted-execution-boundary.md), [ADR 0008](docs/decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), [ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md), [ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md), [ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md), [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md), [ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)).
 
 More: [docs/architecture.md](docs/architecture.md) · [docs/requirements.md](docs/requirements.md) · [docs/glossary.md](docs/glossary.md) · [docs/style-guide.md](docs/style-guide.md) · [docs/qa.md](docs/qa.md) · [docs/performance.md](docs/performance.md) · [CHANGELOG.md](CHANGELOG.md)
 
