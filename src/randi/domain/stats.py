@@ -140,6 +140,10 @@ def exact_mcnemar(b: int, c: int) -> float:
     return 1.0 if pvalue > 1.0 else float(pvalue)
 
 
+_LOG2 = math.log(2.0)
+_EXACT_BINOM_N = 1023
+
+
 def exact_mcnemar_one_sided(b: int, c: int) -> float:
     """One-sided exact McNemar p-value for candidate regression.
 
@@ -150,10 +154,68 @@ def exact_mcnemar_one_sided(b: int, c: int) -> float:
     if b < 0 or c < 0:
         raise ValueError("discordant counts must be >= 0")
     n = b + c
-    if n == 0:
+    if n == 0 or c <= 0:
         return 1.0
-    numer = sum(math.comb(n, i) for i in range(c, n + 1))
-    return float(numer / (2**n))
+    if c > n:
+        return 0.0
+    if n <= _EXACT_BINOM_N:
+        return _binom_sf_half_exact(n, c)
+    return _binom_sf_half_log(n, c)
+
+
+def _binom_sf_half_exact(n: int, k: int) -> float:
+    """P(X >= k) for X ~ Binomial(n, 0.5) via integer recurrence."""
+    denom = 1 << n
+    if k > n - k:
+        term = math.comb(n, k)
+        total = term
+        for i in range(k, n):
+            term = term * (n - i) // (i + 1)
+            total += term
+        return float(total / denom)
+    term = 1
+    total = term
+    for i in range(0, k - 1):
+        term = term * (n - i) // (i + 1)
+        total += term
+    return float((denom - total) / denom)
+
+
+def _binom_sf_half_log(n: int, k: int) -> float:
+    """P(X >= k) for X ~ Binomial(n, 0.5) via log-space summation."""
+    upper = n - k + 1
+    if upper <= k:
+        value = math.exp(_logsumexp(_log_pmf_range(n, k, n)))
+    else:
+        value = 1.0 - math.exp(_logsumexp(_log_pmf_range(n, 0, k - 1)))
+    if value < 0.0:
+        return 0.0
+    if value > 1.0:
+        return 1.0
+    return value
+
+
+def _log_pmf_range(n: int, start: int, end: int) -> list[float]:
+    log_term = (
+        math.lgamma(n + 1.0)
+        - math.lgamma(start + 1.0)
+        - math.lgamma(n - start + 1.0)
+        - n * _LOG2
+    )
+    values = [log_term]
+    for i in range(start, end):
+        log_term += math.log(n - i) - math.log(i + 1)
+        values.append(log_term)
+    return values
+
+
+def _logsumexp(values: Sequence[float]) -> float:
+    if not values:
+        return -math.inf
+    peak = max(values)
+    if not math.isfinite(peak):
+        return peak
+    return peak + math.log(math.fsum(math.exp(value - peak) for value in values))
 
 
 def pass_at_k(

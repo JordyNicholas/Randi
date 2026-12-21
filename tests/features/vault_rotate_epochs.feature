@@ -34,3 +34,16 @@ Feature: Auditable holdout vault rotation
     When the operator lists vault epochs as json
     Then the listing includes epoch 1 and epoch 2
     And the listing contains no holdout plaintext
+
+  Scenario: Listing epochs on a legacy vault does not mutate the directory
+    Given a legacy vault directory with cases.jsonl and no epoch ledger
+    When the operator lists vault epochs as json
+    Then the listing includes synthesized epoch 1
+    And the vault directory files and mtimes are unchanged
+    And the listing contains no holdout plaintext
+
+  Scenario: Rotate rolls back on partial failure
+    Given a vault directory with an installed holdout epoch
+    When rotation fails after writing the new holdout
+    Then the vault remains on the previous epoch
+    And rotation output contains no holdout plaintext

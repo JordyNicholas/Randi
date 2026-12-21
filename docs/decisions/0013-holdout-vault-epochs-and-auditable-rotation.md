@@ -16,7 +16,7 @@ How do we rotate a holdout vault so the new epoch has a fresh key and a fresh ev
 
 * Zero-leak: rotation errors, logs, and the audit ledger must never contain plaintext holdout items, prompts, or expected outputs ([ADR 0003](0003-pydantic-domain-contracts-and-zero-leak.md)).
 * Fail-closed default: exact `case_digest` overlap with the immediately preceding epoch aborts with no mutation.
-* Monotonic `epoch_id` starting at 1. Existing un-epoch'd vaults read/migrate as `epoch_id = 1`.
+* Monotonic `epoch_id` starting at 1. `randi vault epochs` synthesizes an in-memory `epoch_id = 1` view for un-epoch'd vaults without writing; `rotate()` performs the migration writes.
 * Fresh per-epoch HMAC key (`hmac_key_id`) so keyed shingles cannot be correlated across epochs ([ADR 0006](0006-change-inspector-and-security-controls.md), [ADR 0011](0011-hmac-shingle-fpr-calibration.md)).
 * Isolated evaluation budget in SQLite (`sqlite_budget.py` and the vault query counter). Retired epochs remain readable; they must not accept new consumes.
 * Runtime stays stdlib + `pydantic>=2.0`. Paths go through `domain/paths.py`.
@@ -73,7 +73,7 @@ The rotation ledger is append-only JSONL of these records. It never stores plain
 
 * Good, because a new epoch cannot be correlated to the old one via HMAC shingles, and cannot reuse the spent query/adaptive budget.
 * Good, because overlap is an explicit, auditable exception rather than a silent refresh of the same cases.
-* Good, because existing file-based vaults (`randi run --vault cases.jsonl`) keep working; a directory without a ledger is epoch 1 on read/migration.
+* Good, because existing file-based vaults (`randi run --vault cases.jsonl`) keep working; a directory without a ledger lists as epoch 1 without mutation and migrates on `rotate()`.
 * Bad, because operators must generate a genuinely new holdout (or pass `--allow-overlap --reason`) instead of reshuffling the same JSONL.
 * Bad, because retired HMAC keys still exist on disk; filesystem ACLs remain an operational concern. The ledger and CLI output still omit key material.
 
@@ -82,8 +82,9 @@ The rotation ledger is append-only JSONL of these records. It never stores plain
 * Rotate creates `epoch_id = prev+1`, a new `hmac_key_id`, `query_count=0` on the new epoch, and leaves the previous epoch's counter unchanged and read-only.
 * Default overlap (`overlap_count > 0`) exits `2`, reports the count, writes nothing, and leaks no holdout text.
 * `--allow-overlap` without a non-empty `--reason` is rejected. With a reason, the ledger stores `override_reason` and the overlap count — still no plaintext cases.
-* `vault epochs` JSON/Markdown contain digests and ids, never holdout phrases or raw keys.
-* Un-epoch'd query-state / budget SQLite files migrate as `epoch_id = 1`.
+* `vault epochs` JSON/Markdown contain digests and ids, never holdout phrases or raw keys. On a legacy (un-epoch'd) vault the listing is strictly read-only: files and mtimes are unchanged.
+* Un-epoch'd query-state / budget SQLite files migrate as `epoch_id = 1` during `rotate()`.
+* HMAC key files are created with `O_EXCL` at mode `0o600` (no umask window). `cases.jsonl` is replaced atomically (temp + fsync + `os.replace`); a later `rotate()` failure rolls the vault back.
 * BDD: `tests/features/vault_rotate_epochs.feature`.
 
 ## Pros and Cons of the Options
