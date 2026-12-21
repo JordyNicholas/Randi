@@ -14,7 +14,11 @@ from typing import IO, cast
 
 import pytest
 from examples.optimizer_demo.build_demo import HOLDOUT_PHRASE
-from examples.optimizer_demo.mcp_client import McpClientError, StdioMcpClient
+from examples.optimizer_demo.mcp_client import (
+    MAX_MCP_FRAME_BYTES,
+    McpClientError,
+    StdioMcpClient,
+)
 from examples.optimizer_demo.run_demo import main, run_trajectory, start_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -543,6 +547,49 @@ def test_mcp_read_line_accepts_exact_cap_and_rejects_cap_plus_one() -> None:
         stdout.close()
 
 
+def test_mcp_read_line_accepts_one_mib_frame_at_production_cap() -> None:
+    cap = 1024 * 1024
+    assert cap == MAX_MCP_FRAME_BYTES
+    payload = b"x" * cap + b"\n"
+    client, stdin, stdout = _client_with_prefilled_frame(payload, max_line_bytes=cap)
+    try:
+        assert _read_one_frame(client) == b"x" * cap
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_read_line_rejects_one_mib_plus_one_content_free() -> None:
+    cap = 1024 * 1024
+    sentinel = b"SEALED_HOLDOUT_MCP_FRAME"
+    payload = sentinel + b"y" * (cap + 1 - len(sentinel)) + b"\n"
+    client, stdin, stdout = _client_with_prefilled_frame(payload, max_line_bytes=cap)
+    try:
+        with pytest.raises(McpClientError, match="frame") as exc_info:
+            _read_one_frame(client)
+        message = str(exc_info.value)
+        assert "SEALED_HOLDOUT_MCP_FRAME" not in message
+        assert "yyyy" not in message
+        assert "Traceback" not in message
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_read_line_accepts_crlf_at_one_mib_cap_boundary() -> None:
+    cap = 1024 * 1024
+    payload = b"z" * (cap - 1) + b"\r\n"
+    client, stdin, stdout = _client_with_prefilled_frame(payload, max_line_bytes=cap)
+    try:
+        line = _read_one_frame(client)
+        assert line == b"z" * (cap - 1)
+        assert b"\r" not in line
+        assert b"\n" not in line
+    finally:
+        stdin.close()
+        stdout.close()
+
+
 def test_mcp_client_close_timeout_then_wait_oserror() -> None:
     proc = _TimeoutThenOsErrorProc()
     client = StdioMcpClient(cast(subprocess.Popen[bytes], proc))
@@ -702,6 +749,15 @@ def _client_with_stdout(
     stdout = os.fdopen(stdout_r, "rb", buffering=0)
     proc = cast(subprocess.Popen[bytes], _DummyProc(stdin=stdin, stdout=stdout))
     client = StdioMcpClient(proc, timeout_seconds=1.0, max_line_bytes=max_line_bytes)
+    return client, stdin, stdout
+
+
+def _client_with_prefilled_frame(
+    payload: bytes, *, max_line_bytes: int
+) -> tuple[StdioMcpClient, IO[bytes], IO[bytes]]:
+    """Load a frame into `_buf` so 1 MiB cases are not limited by pipe capacity."""
+    client, stdin, stdout = _client_with_stdout(b"", max_line_bytes=max_line_bytes)
+    client._buf.extend(payload)  # type: ignore[reportPrivateUsage]
     return client, stdin, stdout
 
 

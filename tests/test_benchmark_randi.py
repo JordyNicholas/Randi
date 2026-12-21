@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
 from tests.qa.support import HMAC_KEY, HOLDOUT_PLAINTEXT, assert_zero_leak
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,14 +34,28 @@ STDLIB_OR_PROJECT_PREFIXES = (
 )
 
 
-def test_unique_shingle_suite_calls_unique_shingle_digests() -> None:
-    import inspect
-
+def test_unique_shingle_suite_calls_unique_shingle_digests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from scripts import benchmark_randi as bench
 
-    source = inspect.getsource(bench._bench_unique_shingles)  # type: ignore[reportPrivateUsage]
-    assert "unique_shingle_digests(" in source
-    assert "hmac_shingle_digest(" not in source
+    unique_calls = {"n": 0}
+    hmac_calls = {"n": 0}
+    real_unique = bench.unique_shingle_digests
+
+    def unique_spy(key: bytes, shingles: Sequence[str]) -> tuple[str, ...]:
+        unique_calls["n"] += 1
+        return real_unique(key, shingles)
+
+    def hmac_spy(*_args: object, **_kwargs: object) -> str:
+        hmac_calls["n"] += 1
+        raise AssertionError("benchmark must not loop hmac_shingle_digest")
+
+    monkeypatch.setattr(bench, "unique_shingle_digests", unique_spy)
+    monkeypatch.setattr(bench, "hmac_shingle_digest", hmac_spy, raising=False)
+    bench._bench_unique_shingles(16, repeats=1)  # type: ignore[reportPrivateUsage]
+    assert unique_calls["n"] >= 1
+    assert hmac_calls["n"] == 0
 
 
 def test_measure_warms_up_and_reports_min_median_max() -> None:

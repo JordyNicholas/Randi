@@ -34,19 +34,20 @@ class JsonlSource:
                 ) from exc
             if not isinstance(payload, dict):
                 raise ContractError(
-                    f"{self._path}:{line_no}: JSONL row must be an object"
+                    f"eval results line {line_no}: row must be an object"
                 )
             data = dict(cast(dict[str, object], payload))
             if self._variant is not None:
                 existing = data.get("variant")
                 if existing is not None and existing != self._variant:
                     raise ContractError(
-                        f"{self._path}:{line_no}: variant {existing!r} does not match "
-                        f"source variant {self._variant!r}"
+                        f"eval results line {line_no}: variant mismatch"
                     )
                 data["variant"] = self._variant
             try:
                 rows.append(CaseResult.model_validate(data))
             except ValidationError as exc:
-                raise ContractError(f"{self._path}:{line_no}: {exc}") from exc
+                raise ContractError(
+                    f"eval results line {line_no}: invalid schema"
+                ) from exc
         return tuple(rows)

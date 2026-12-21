@@ -71,7 +71,7 @@ Copied here so the roadmap cannot “forget” them:
 
 1. GitHub Actions secret size limit (48 KB) and Check Run `neutral` conclusion — **verified in M4** (see [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md)). Job exit codes remain a separate control.
 2. HMAC shingle false-positive rate on standard phrases — **empirically calibrated on a labeled synthetic corpus** ([ADR 0011](decisions/0011-hmac-shingle-fpr-calibration.md)). Observed FPR 0/64 and TPR 96/96 at the production default `(k=5, min_hits=1)` on that corpus, with 95% Wilson CIs. **Not** a universal production-corpus guarantee; re-run the sweep on local templates before BLOCK.
-3. PyPI package name claim for `randi` — **before v0.1 release**.
+3. PyPI package name claim for `randi` — **before the first PyPI publish**.
 
 ## Explicitly later / out of scope
 
