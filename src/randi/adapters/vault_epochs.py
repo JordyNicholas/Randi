@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -100,41 +102,47 @@ class VaultDirectory:
         if overlap > 0 and not allow_overlap:
             raise ContractError(f"holdout overlap_count={overlap}; rotation refused")
         self.root.mkdir(parents=True, exist_ok=True)
-        if current_cases is None and not records:
-            return self._install_epoch(
+        snapshot = _capture_tree(self.root)
+        try:
+            if current_cases is None and not records:
+                return self._install_epoch(
+                    incoming,
+                    epoch_id=1,
+                    overlap=0,
+                    override_reason=cleaned_reason,
+                    retire=None,
+                )
+            if not records:
+                records = [self._migrate_epoch_one(current_cases or incoming)]
+            previous = records[-1]
+            if current_cases is not None:
+                self._retire_cases(previous.epoch_id, current_cases)
+            record = self._install_epoch(
                 incoming,
-                epoch_id=1,
-                overlap=0,
+                epoch_id=previous.epoch_id + 1,
+                overlap=overlap,
                 override_reason=cleaned_reason,
-                retire=None,
+                retire=previous,
             )
-        if not records:
-            records = [self._migrate_epoch_one(current_cases or incoming)]
-        previous = records[-1]
-        if current_cases is not None:
-            self._retire_cases(previous.epoch_id, current_cases)
-        record = self._install_epoch(
-            incoming,
-            epoch_id=previous.epoch_id + 1,
-            overlap=overlap,
-            override_reason=cleaned_reason,
-            retire=previous,
-        )
-        self.query_vault().start_next_epoch()
-        if self.budget_path.is_file():
-            SqliteBudgetLedger(
-                self.budget_path,
-                max_budget=_budget_max(self.budget_path),
-                mechanism=_budget_mechanism(self.budget_path),
-            ).archive_and_reset()
-        return record
+            self.query_vault().start_next_epoch()
+            if self.budget_path.is_file():
+                SqliteBudgetLedger(
+                    self.budget_path,
+                    max_budget=_budget_max(self.budget_path),
+                    mechanism=_budget_mechanism(self.budget_path),
+                ).archive_and_reset()
+            return record
+        except Exception:
+            with contextlib.suppress(OSError):
+                _restore_tree(self.root, snapshot)
+            raise
 
     def list_epochs(self) -> tuple[dict[str, object], ...]:
         if not self.root.exists():
             raise ContractError("vault directory is missing")
         records = list(self._read_ledger())
         if not records and self.cases_path.is_file():
-            records = [self._migrate_epoch_one(load_sealed_jsonl(self.cases_path))]
+            records = [self._legacy_epoch_view()]
         query_counts: dict[int, int] = {}
         if self.query_state_path.is_file():
             query_counts = self.query_vault().query_counts_by_epoch()
@@ -223,6 +231,21 @@ class VaultDirectory:
                 raise ContractError(f"epoch ledger row {line_no} is invalid") from exc
         return tuple(records)
 
+    def _legacy_epoch_view(self) -> VaultEpochRecord:
+        """In-memory epoch 1 for an un-epoch'd vault. Does not write."""
+        cases = load_sealed_jsonl(self.cases_path)
+        created = datetime.fromtimestamp(self.cases_path.stat().st_mtime, UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        return VaultEpochRecord(
+            epoch_id=1,
+            created_at_utc=created,
+            holdout_digest=holdout_digest(cases),
+            hmac_key_id="unmigrated",
+            n_cases=len(cases),
+            overlap_count=0,
+        )
+
     def _migrate_epoch_one(self, cases: tuple[SealedCase, ...]) -> VaultEpochRecord:
         record = VaultEpochRecord(
             epoch_id=1,
@@ -278,16 +301,86 @@ class VaultDirectory:
         directory = self.root / KEYS_DIR
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / key_id
-        path.write_bytes(secrets.token_bytes(HMAC_KEY_BYTES))
-        os.chmod(path, 0o600)
+        payload = secrets.token_bytes(HMAC_KEY_BYTES)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            try:
+                os.fchmod(fd, 0o600)
+                _write_all(fd, payload)
+                os.fsync(fd)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+                raise
+        finally:
+            os.close(fd)
         return key_id
 
 
 def _write_cases(path: Path, cases: tuple[SealedCase, ...]) -> None:
     validate_fs_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = "\n".join(case.model_dump_json() for case in cases) + "\n"
-    path.write_text(body, encoding="utf-8")
+    body = ("\n".join(case.model_dump_json() for case in cases) + "\n").encode("utf-8")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        try:
+            _write_all(fd, body)
+            os.fsync(fd)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
+    finally:
+        os.close(fd)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    offset = 0
+    while offset < len(data):
+        offset += os.write(fd, view[offset:])
+
+
+def _capture_tree(root: Path) -> dict[str, tuple[bytes, int]]:
+    captured: dict[str, tuple[bytes, int]] = {}
+    if not root.exists():
+        return captured
+    for path in root.rglob("*"):
+        if path.is_file():
+            rel = str(path.relative_to(root))
+            captured[rel] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+    return captured
+
+
+def _restore_tree(root: Path, captured: dict[str, tuple[bytes, int]]) -> None:
+    if not root.exists():
+        return
+    for path in list(root.rglob("*")):
+        if path.is_file() and str(path.relative_to(root)) not in captured:
+            with contextlib.suppress(OSError):
+                path.unlink()
+    for rel, (data, mode) in captured.items():
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            dest.chmod(0o600)
+        dest.write_bytes(data)
+        dest.chmod(mode)
+    directories = sorted(
+        (path for path in root.rglob("*") if path.is_dir()),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    )
+    for directory in directories:
+        with contextlib.suppress(OSError):
+            directory.rmdir()
 
 
 def _require_reason(reason: str | None) -> str:

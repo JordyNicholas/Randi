@@ -555,18 +555,18 @@ def _evaluate_slices(
     testable: list[tuple[str, float]] = []
     for name in policy.slices:
         subset = [agg for agg in holdout if name in agg.slices]
-        n_cases = len(subset)
-        pass_b = _mean_optional([agg.baseline_pass_rate for agg in subset])
-        pass_c = _mean_optional([agg.candidate_pass_rate for agg in subset])
-        pass_rate_b = 0.0 if pass_b is None else pass_b
-        pass_rate_c = 0.0 if pass_c is None else pass_c
-        sufficient = n_cases >= policy.min_slice_n
         pairs = [
             (agg.baseline_pass_rate, agg.candidate_pass_rate)
             for agg in subset
             if agg.baseline_pass_rate is not None
             and agg.candidate_pass_rate is not None
         ]
+        n_cases = len(pairs)
+        pass_b = _mean_optional([pair[0] for pair in pairs])
+        pass_c = _mean_optional([pair[1] for pair in pairs])
+        pass_rate_b = 0.0 if pass_b is None else pass_b
+        pass_rate_c = 0.0 if pass_c is None else pass_c
+        sufficient = n_cases >= policy.min_slice_n
         if not pairs:
             pending.append(
                 (name, n_cases, pass_rate_b, pass_rate_c, 0.0, 0.0, 0.0, 1.0, False)

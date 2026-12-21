@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from tests.helpers import paired_cases
 
 from randi.domain.evaluator import evaluate
@@ -189,6 +190,66 @@ def test_undeclared_slice_tags_are_ignored() -> None:
     assert report.slice_summaries[0].status == "INSUFFICIENT_N"
     assert report.slice_summaries[0].n_cases == 0
     assert ReasonCode.SLICE_REGRESSION not in report.reasons
+
+
+def test_infra_errors_do_not_count_toward_min_slice_n() -> None:
+    improved = paired_cases(30, baseline_passed=False, candidate_passed=True)
+    valid = paired_cases(
+        12,
+        prefix="de",
+        baseline_passed=True,
+        candidate_passed=False,
+        slices=("lang:de",),
+    )
+    infra = paired_cases(
+        8,
+        prefix="de-infra",
+        baseline_passed=None,
+        candidate_passed=None,
+        baseline_error="timeout",
+        candidate_error="timeout",
+        slices=("lang:de",),
+    )
+    dataset = PairedDataset(results=tuple(improved + valid + infra))
+    policy = FAST.model_copy(
+        update={"slices": ("lang:de",), "min_slice_n": 20, "strict_slices": False}
+    )
+    report = evaluate(dataset, policy=policy)
+    summary = report.slice_summaries[0]
+    assert len(valid) // 2 + len(infra) // 2 == 20
+    assert summary.n_cases == 12
+    assert summary.status == "INSUFFICIENT_N"
+    assert WarningCode.SLICE_INSUFFICIENT_N in report.warnings
+    assert ReasonCode.SLICE_REGRESSION not in report.reasons
+
+
+def test_multi_slice_holm_family_adjusts_m_equals_two() -> None:
+    improved = paired_cases(
+        30,
+        baseline_passed=False,
+        candidate_passed=True,
+        slices=("lang:en",),
+    )
+    regress = paired_cases(
+        20,
+        prefix="de",
+        baseline_passed=True,
+        candidate_passed=False,
+        slices=("lang:de",),
+    )
+    dataset = PairedDataset(results=tuple(improved + regress))
+    policy = FAST.model_copy(
+        update={"slices": ("lang:en", "lang:de"), "min_slice_n": 20}
+    )
+    report = evaluate(dataset, policy=policy)
+    by_name = {item.slice_name: item for item in report.slice_summaries}
+    assert by_name["lang:de"].status == "REGRESSION"
+    assert by_name["lang:en"].status == "PASS"
+    assert by_name["lang:de"].adjusted_p == pytest.approx(
+        min(1.0, 2.0 * by_name["lang:de"].raw_p)
+    )
+    assert by_name["lang:en"].adjusted_p >= by_name["lang:en"].raw_p
+    assert ReasonCode.SLICE_REGRESSION in report.reasons
 
 
 def test_holm_excludes_insufficient_slices_from_m() -> None:

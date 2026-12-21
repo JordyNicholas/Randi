@@ -81,6 +81,35 @@ def tiny_slice(world: World) -> None:
     )
 
 
+@given(
+    "a declared slice whose paired valid n is below min_slice_n because of infra errors"
+)
+def infra_short_slice(world: World) -> None:
+    world.rows.extend(
+        paired_cases(
+            12,
+            prefix="de",
+            baseline_passed=True,
+            candidate_passed=False,
+            slices=("lang:de",),
+        )
+    )
+    world.rows.extend(
+        paired_cases(
+            8,
+            prefix="de-infra",
+            baseline_passed=None,
+            candidate_passed=None,
+            baseline_error="timeout",
+            candidate_error="timeout",
+            slices=("lang:de",),
+        )
+    )
+    world.policy = FAST.model_copy(
+        update={"slices": ("lang:de",), "min_slice_n": 20, "strict_slices": False}
+    )
+
+
 @given("undeclared regressing slice tags on some cases")
 def undeclared(world: World) -> None:
     world.rows.extend(
@@ -186,3 +215,9 @@ def slice_insufficient(world: World) -> None:
 def declared_name(world: World) -> None:
     assert world.report is not None
     assert world.report.slice_summaries[0].slice_name == "lang:en"
+
+
+@then("the slice n_cases equals the paired valid count")
+def slice_n_is_pairs(world: World) -> None:
+    assert world.report is not None
+    assert world.report.slice_summaries[0].n_cases == 12

@@ -15,7 +15,12 @@ import numpy as np
 import pytest
 from scipy.stats import binomtest, bootstrap
 
-from randi.domain.stats import exact_mcnemar, paired_percentile_bootstrap, percentile
+from randi.domain.stats import (
+    exact_mcnemar,
+    exact_mcnemar_one_sided,
+    paired_percentile_bootstrap,
+    percentile,
+)
 
 
 def test_percentile_matches_numpy_linear() -> None:
@@ -92,6 +97,25 @@ def test_paired_bootstrap_agrees_with_scipy_on_zero_inclusion() -> None:
     assert ours_includes_zero == scipy_includes_zero
     assert ours.ci_low == pytest.approx(scipy_low, abs=0.05)
     assert ours.ci_high == pytest.approx(scipy_high, abs=0.05)
+
+
+def test_one_sided_mcnemar_matches_scipy_binomtest() -> None:
+    pairs = [(0, 0), (10, 0), (0, 20), (5, 5), (80, 20), (200, 15)]
+    for b, c in pairs:
+        ours = exact_mcnemar_one_sided(b, c)
+        n = b + c
+        if n == 0:
+            assert ours == 1.0
+            continue
+        theirs = binomtest(k=c, n=n, p=0.5, alternative="greater").pvalue
+        assert ours == pytest.approx(theirs, rel=1e-12, abs=1e-15)
+
+
+def test_one_sided_mcnemar_large_n_matches_scipy() -> None:
+    b, c = 9992, 8
+    ours = exact_mcnemar_one_sided(b, c)
+    theirs = binomtest(k=c, n=b + c, p=0.5, alternative="greater").pvalue
+    assert ours == pytest.approx(theirs, rel=1e-9, abs=1e-12)
 
 
 def test_mcnemar_uses_math_comb_identity() -> None:

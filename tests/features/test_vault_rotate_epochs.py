@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import stat
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from randi.adapters.holdout_vault import JsonlHoldoutVault
 from randi.adapters.vault_epochs import VaultDirectory
 from randi.cli import main
 from randi.domain.errors import ContractError
+from randi.domain.models import VaultEpochRecord
 
 scenarios("vault_rotate_epochs.feature")
 
@@ -21,6 +23,19 @@ def _as_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise AssertionError(f"expected int, got {value!r}")
     return value
+
+
+def _tree_mtimes(root: Path) -> dict[str, tuple[int, int, int]]:
+    snapshot: dict[str, tuple[int, int, int]] = {}
+    for path in sorted(root.rglob("*")):
+        info = path.stat()
+        size = info.st_size if path.is_file() else -1
+        snapshot[str(path.relative_to(root))] = (
+            stat.S_IMODE(info.st_mode),
+            info.st_mtime_ns,
+            size,
+        )
+    return snapshot
 
 
 @dataclass
@@ -34,6 +49,10 @@ class World:
     code: int = 0
     previous_epoch: int = 0
     previous_key: str = ""
+    mtimes: dict[str, tuple[int, int, int]] = field(
+        default_factory=dict[str, tuple[int, int, int]]
+    )
+    cases_before: bytes = b""
 
 
 @pytest.fixture
@@ -156,6 +175,13 @@ def rotate_override(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     world.stderr = captured.err
 
 
+@given("a legacy vault directory with cases.jsonl and no epoch ledger")
+def legacy_vault(world: World) -> None:
+    world.vault_dir.mkdir()
+    world.first = write_vault(world.vault_dir / "cases.jsonl", 2)
+    world.mtimes = _tree_mtimes(world.vault_dir)
+
+
 @when("the operator lists vault epochs as json")
 def list_json(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     world.code = main(
@@ -246,3 +272,53 @@ def both_epochs(world: World) -> None:
 def listing_zero_leak(world: World) -> None:
     assert HOLDOUT_PHRASE not in world.stdout + world.stderr
     assert "SECOND_NOTE" not in world.stdout + world.stderr
+
+
+@then("the listing includes synthesized epoch 1")
+def synthesized_epoch(world: World) -> None:
+    assert world.code == 0
+    assert '"epoch_id": 1' in world.stdout
+    assert not (world.vault_dir / "epochs.jsonl").exists()
+
+
+@then("the vault directory files and mtimes are unchanged")
+def mtimes_unchanged(world: World) -> None:
+    assert _tree_mtimes(world.vault_dir) == world.mtimes
+
+
+@when("rotation fails after writing the new holdout")
+def rotate_partial_failure(
+    world: World,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world.second = write_vault(world.tmp / "h2.jsonl", 2, phrase="SECOND_NOTE")
+    world.cases_before = (world.vault_dir / "cases.jsonl").read_bytes()
+
+    def boom(_self: VaultDirectory, _record: VaultEpochRecord) -> None:
+        raise OSError("injected write failure")
+
+    monkeypatch.setattr(VaultDirectory, "_append_ledger", boom)
+    world.code = main(
+        [
+            "vault",
+            "rotate",
+            "--vault",
+            str(world.vault_dir),
+            "--new-holdout",
+            str(world.second),
+        ]
+    )
+    captured = capsys.readouterr()
+    world.stdout = captured.out
+    world.stderr = captured.err
+
+
+@then("the vault remains on the previous epoch")
+def remains_previous(world: World) -> None:
+    listed = VaultDirectory(world.vault_dir).list_epochs()
+    assert world.code == 2
+    assert len(listed) == 1
+    assert _as_int(listed[0]["epoch_id"]) == 1
+    assert (world.vault_dir / "cases.jsonl").read_bytes() == world.cases_before
+    assert not (world.vault_dir / "retired").exists()

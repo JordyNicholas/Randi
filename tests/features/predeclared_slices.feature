@@ -38,3 +38,10 @@ Feature: Pre-declared slice evaluation
     When the gate evaluates with a different declared slice
     Then the reasons do not include SLICE_REGRESSION
     And the evaluated slice name is the declared name
+
+  Scenario: Infra-errored cases do not satisfy min_slice_n
+    Given paired holdout results that improve overall
+    And a declared slice whose paired valid n is below min_slice_n because of infra errors
+    When the gate evaluates with that slice and strict_slices false
+    Then the slice status is INSUFFICIENT_N
+    And the slice n_cases equals the paired valid count

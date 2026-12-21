@@ -79,11 +79,17 @@ def test_rejects_nan_inf_and_out_of_range() -> None:
     with pytest.raises(ValueError, match="raw_p"):
         holm_bonferroni((("a", math.inf),))
     with pytest.raises(ValueError, match="raw_p"):
+        holm_bonferroni((("a", -math.inf),))
+    with pytest.raises(ValueError, match="raw_p"):
         holm_bonferroni((("a", -0.01),))
     with pytest.raises(ValueError, match="raw_p"):
         holm_bonferroni((("a", 1.01),))
     with pytest.raises(ValueError, match="alpha"):
         holm_bonferroni((("a", 0.1),), alpha=0.0)
+    with pytest.raises(ValueError, match="alpha"):
+        holm_bonferroni((("a", 0.1),), alpha=1.0)
+    with pytest.raises(ValueError, match="alpha"):
+        holm_bonferroni((("a", 0.1),), alpha=math.nan)
 
 
 def _step_down_reject(raw: list[float], alpha: float) -> list[bool]:
