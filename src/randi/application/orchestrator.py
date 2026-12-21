@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import math
+import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 from randi.domain.errors import ContractError
 from randi.domain.evaluator import evaluate
@@ -25,6 +29,28 @@ from randi.domain.scoring import ScoreOutcome
 from randi.domain.sealed import SealedCase
 from randi.ports import AppRunner, HoldoutVault, InvocationOutcome, ResultCache, Scorer
 
+MAX_WORKERS_MIN = 1
+MAX_WORKERS_LIMIT = 32
+
+
+def require_max_workers(max_workers: int) -> int:
+    if (
+        isinstance(max_workers, bool)
+        or max_workers < MAX_WORKERS_MIN
+        or max_workers > MAX_WORKERS_LIMIT
+    ):
+        raise ContractError("max-workers must be an integer from 1 to 32")
+    return max_workers
+
+
+class _Job(NamedTuple):
+    case: SealedCase
+    variant: Variant
+    trial: int
+    argv: Sequence[str]
+    runner_digest: str
+    case_digest: str
+
 
 def run_trusted(
     *,
@@ -37,36 +63,48 @@ def run_trusted(
     k: int,
     policy: Policy | None = None,
     tamper_findings: Sequence[TamperFinding] = (),
+    max_workers: int = 1,
 ) -> GateReport:
     if k < 1:
         raise ContractError("k must be >= 1")
+    workers = require_max_workers(max_workers)
     applied = policy if policy is not None else Policy()
     cases = vault.load_cases()
     vault.consume_query()
     scorer_digest = scorer.scorer_digest()
     baseline_digest = runner.runner_digest(baseline_argv)
     candidate_digest = runner.runner_digest(candidate_argv)
-    results: list[CaseResult] = []
     variants: tuple[tuple[Variant, Sequence[str], str], ...] = (
         ("baseline", baseline_argv, baseline_digest),
         ("candidate", candidate_argv, candidate_digest),
     )
+    jobs: list[_Job] = []
     for variant, argv, runner_digest in variants:
-        results.extend(
-            _run_variant(
-                cases=cases,
-                vault=vault,
-                runner=runner,
-                scorer=scorer,
-                cache=cache,
-                argv=argv,
-                variant=variant,
-                runner_digest=runner_digest,
-                scorer_digest=scorer_digest,
-                k=k,
-            )
-        )
-    dataset = PairedDataset(results=tuple(results))
+        for case in cases:
+            case_digest = vault.case_digest(case)
+            if not vault.verify_digest(case, case_digest):
+                raise ContractError("case digest verification failed")
+            for trial in range(k):
+                jobs.append(
+                    _Job(
+                        case=case,
+                        variant=variant,
+                        trial=trial,
+                        argv=argv,
+                        runner_digest=runner_digest,
+                        case_digest=case_digest,
+                    )
+                )
+    rows = _run_jobs(
+        jobs,
+        runner=runner,
+        scorer=scorer,
+        cache=cache,
+        scorer_digest=scorer_digest,
+        max_workers=workers,
+    )
+    rows.sort(key=lambda row: (row.case_id, row.variant, row.trial))
+    dataset = PairedDataset(results=tuple(rows))
     return evaluate(
         dataset,
         policy=applied,
@@ -75,54 +113,98 @@ def run_trusted(
     )
 
 
-def _run_variant(
+def _run_jobs(
+    jobs: Sequence[_Job],
     *,
-    cases: Sequence[SealedCase],
-    vault: HoldoutVault,
     runner: AppRunner,
     scorer: Scorer,
     cache: ResultCache,
-    argv: Sequence[str],
-    variant: Variant,
-    runner_digest: str,
     scorer_digest: str,
-    k: int,
+    max_workers: int,
 ) -> list[CaseResult]:
-    rows: list[CaseResult] = []
-    for case in cases:
-        case_digest = vault.case_digest(case)
-        if not vault.verify_digest(case, case_digest):
-            raise ContractError("case digest verification failed")
-        for trial in range(k):
-            cached = cache.get(
-                case_digest=case_digest,
-                runner_digest=runner_digest,
-                scorer_digest=scorer_digest,
-                trial_index=trial,
-                schema_version=CACHE_SCHEMA_VERSION,
-            )
-            if cached is not None:
-                _require_cached_match(cached, case=case, variant=variant, trial=trial)
-                rows.append(cached)
-                continue
-            outcome = runner.invoke(argv, case.stdin_bytes())
-            result = _to_case_result(
-                case=case,
-                variant=variant,
-                trial=trial,
-                outcome=outcome,
+    if max_workers == 1 or len(jobs) <= 1:
+        return [
+            _run_job(
+                job,
+                runner=runner,
                 scorer=scorer,
-            )
-            cache.put(
-                case_digest=case_digest,
-                runner_digest=runner_digest,
+                cache=cache,
                 scorer_digest=scorer_digest,
-                trial_index=trial,
-                schema_version=CACHE_SCHEMA_VERSION,
-                result=result,
             )
-            rows.append(result)
-    return rows
+            for job in jobs
+        ]
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        futures = [
+            pool.submit(
+                _run_job,
+                job,
+                runner=runner,
+                scorer=scorer,
+                cache=cache,
+                scorer_digest=scorer_digest,
+            )
+            for job in jobs
+        ]
+        try:
+            return [future.result() for future in futures]
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+    except ContractError:
+        raise
+    except Exception as exc:
+        raise ContractError("internal error") from exc
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _run_job(
+    job: _Job,
+    *,
+    runner: AppRunner,
+    scorer: Scorer,
+    cache: ResultCache,
+    scorer_digest: str,
+) -> CaseResult:
+    cached = cache.get(
+        case_digest=job.case_digest,
+        runner_digest=job.runner_digest,
+        scorer_digest=scorer_digest,
+        trial_index=job.trial,
+        schema_version=CACHE_SCHEMA_VERSION,
+    )
+    if cached is not None:
+        _require_cached_match(
+            cached, case=job.case, variant=job.variant, trial=job.trial
+        )
+        return cached
+    started = time.perf_counter()
+    try:
+        outcome = runner.invoke(job.argv, job.case.stdin_bytes())
+    except ContractError:
+        raise
+    except Exception as exc:
+        raise ContractError("internal error") from exc
+    fallback_latency_ms = (time.perf_counter() - started) * 1000
+    result = _to_case_result(
+        case=job.case,
+        variant=job.variant,
+        trial=job.trial,
+        outcome=outcome,
+        scorer=scorer,
+        fallback_latency_ms=fallback_latency_ms,
+    )
+    cache.put(
+        case_digest=job.case_digest,
+        runner_digest=job.runner_digest,
+        scorer_digest=scorer_digest,
+        trial_index=job.trial,
+        schema_version=CACHE_SCHEMA_VERSION,
+        result=result,
+    )
+    return result
 
 
 def _require_cached_match(
@@ -145,7 +227,12 @@ def _to_case_result(
     trial: int,
     outcome: InvocationOutcome,
     scorer: Scorer,
+    fallback_latency_ms: float,
 ) -> CaseResult:
+    latency_ms = _clean_metric(outcome.latency_ms)
+    if latency_ms is None:
+        latency_ms = _clean_metric(fallback_latency_ms)
+    cost_usd = _clean_metric(outcome.cost_usd)
     infra = _infra_code(outcome)
     if infra is not None:
         return CaseResult(
@@ -159,7 +246,8 @@ def _to_case_result(
             error=infra,
             is_protected=case.is_protected,
             input_hash=case.input_hash(),
-            latency_ms=outcome.latency_ms,
+            latency_ms=latency_ms,
+            cost_usd=cost_usd,
         )
     scored: ScoreOutcome = scorer.score(outcome.stdout, case.expected)
     return CaseResult(
@@ -173,8 +261,18 @@ def _to_case_result(
         error=scored.error,
         is_protected=case.is_protected,
         input_hash=case.input_hash(),
-        latency_ms=outcome.latency_ms,
+        latency_ms=latency_ms,
+        cost_usd=cost_usd,
     )
+
+
+def _clean_metric(value: float | None) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
 
 
 def _infra_code(outcome: InvocationOutcome) -> str | None:

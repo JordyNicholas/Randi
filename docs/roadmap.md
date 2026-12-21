@@ -2,7 +2,7 @@
 
 How-to for *when* work lands. Product cut: [ADR 0001](decisions/0001-positioning-license-and-scope.md). Ports: [ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md).
 
-Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). **v0.3 (M5–M6) is complete:** MCP adaptive-budget oracle (FR-21) plus the optimizer consumer demo (FR-20). **v0.4 M1 (Statistics & Holdout)** adds Holm–Bonferroni guardrail/slice families ([ADR 0012](decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) and auditable vault epochs ([ADR 0013](decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **v0.4 M2** adds zero-dep Promptfoo / OpenAI Evals JSONL / Ragas artifact importers ([ADR 0014](decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
+Randi is a **library + CLI**. Trusted `randi run` is v0.2 M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). **v0.3 (M5–M6) is complete:** MCP adaptive-budget oracle (FR-21) plus the optimizer consumer demo (FR-20). **v0.4 M1 (Statistics & Holdout)** adds Holm–Bonferroni guardrail/slice families ([ADR 0012](decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) and auditable vault epochs ([ADR 0013](decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **v0.4 M3** adds bounded `--max-workers` and loopback MCP Streamable HTTP ([ADR 0015](decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)). **v0.4 M2** adds zero-dep Promptfoo / OpenAI Evals JSONL / Ragas artifact importers ([ADR 0014](decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
 
 ## v0.1 (M0–M2) — deterministic core
 
@@ -78,6 +78,12 @@ LangGraph is not part of the core. If a demo uses it, it is optional orchestrati
 * `randi import promptfoo|openai-evals|ragas` maps static JSON/JSONL/CSV artifacts to paired `CaseResult` JSONL. No `promptfoo` / `evals` / `ragas` / `pandas` runtime dependency ([ADR 0014](decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
 * Explicit `case_id` (or `sample_id`) required; positional and duplicate ids fail closed. Optional `--slice-field` feeds M1 pre-declared slices.
 * Shared DoS/path controls: `domain/paths.py`, byte/line/nesting caps, `O_NOFOLLOW`, atomic JSONL write, content-free errors.
+
+### M3 — bounded concurrency and loopback MCP HTTP (this milestone)
+
+* `randi run --max-workers` (`1..32`, default `1`): stdlib `ThreadPoolExecutor`, deterministic `(case_id, variant, trial)` result order, preserved `env_scrub.py` isolation, `latency_ms` / `cost_usd` recorded without NaN/Inf/negatives ([ADR 0015](decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)).
+* SQLite WAL + `busy_timeout=5000` and short `BEGIN IMMEDIATE` transactions for concurrent run workers and HTTP MCP requests.
+* `randi mcp --transport http`: stdlib `ThreadingHTTPServer` Streamable HTTP (SEP-3609 stateless JSON). Loopback-only bind (`127.0.0.1` / `::1`). `Host` / `Origin` allowlists, `Content-Type` / payload caps, no `Mcp-Session-Id`. Same Thresholdout / Ladder oracle as stdio.
 
 ## Unverified items
 

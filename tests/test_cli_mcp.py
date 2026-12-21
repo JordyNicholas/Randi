@@ -37,6 +37,12 @@ def test_mcp_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert "--mechanism" in out
     assert "default" in out.lower()
     assert "csprng" in out
+    assert "--transport" in out
+    assert "stdio" in out
+    assert "http" in out
+    assert "--host" in out
+    assert "--port" in out
+    assert "--allowed-origin" in out
 
 
 def test_mcp_requires_holdout_binding(
@@ -165,6 +171,33 @@ def test_mcp_stdio_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     content = object_list(object_dict(messages[1]["result"])["content"])
     status = object_dict(json.loads(str(object_dict(content[0])["text"])))
     assert status["budget_remaining"] == 4
+
+
+def test_mcp_http_rejects_non_loopback_host(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        [
+            "mcp",
+            "--transport",
+            "http",
+            "--host",
+            "0.0.0.0",
+            "--budget-db",
+            str(tmp_path / "b.sqlite"),
+            "--mechanism",
+            "thresholdout",
+            "--max-budget",
+            "1",
+            "--holdout-score",
+            "0.5",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "loopback" in captured.err
+    assert "Traceback" not in captured.err
+    assert "0.0.0.0" not in captured.out
 
 
 def test_mcp_holdout_results_jsonl(tmp_path: Path) -> None:

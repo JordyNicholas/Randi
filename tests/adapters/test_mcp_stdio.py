@@ -205,10 +205,10 @@ def test_json_loads_recursion_error_is_parse_error(
 ) -> None:
     original_loads = json.loads
 
-    def boom(_text: str) -> object:
+    def boom(_text: str, **_kwargs: object) -> object:
         raise RecursionError("maximum recursion depth exceeded")
 
-    monkeypatch.setattr("randi.adapters.mcp_stdio.json.loads", boom)
+    monkeypatch.setattr("randi.adapters.artifact_import.json.loads", boom)
     server = _server(tmp_path)
     stdin = BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
     stdout = BytesIO()

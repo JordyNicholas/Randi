@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from collections.abc import Mapping
 from typing import BinaryIO, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from randi.adapters.artifact_import import parse_json_value
 from randi.application.adaptive_query import submit_adaptive_query
 from randi.domain.adaptive import (
     LadderParams,
@@ -28,7 +30,9 @@ from randi.ports import BudgetLedger
 
 JSONRPC = "2.0"
 PROTOCOL_VERSION_DEFAULT = "2024-11-05"
-SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
+SUPPORTED_PROTOCOL_VERSIONS = frozenset(
+    {"2024-11-05", "2025-03-26", "2025-06-18", "2026-07-28"}
+)
 MAX_JSONRPC_LINE_BYTES = 65_536
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -151,6 +155,7 @@ class McpStdioServer:
         self._server_name = server_name
         self._server_version = server_version
         self._initialized = False
+        self._lock = threading.Lock()
         if mechanism is MechanismKind.THRESHOLDOUT and thresholdout is None:
             raise ContractError("invalid request")
         if mechanism is MechanismKind.LADDER and ladder is None:
@@ -170,6 +175,11 @@ class McpStdioServer:
             self._handle_line(raw, stdout)
         return 0
 
+    def handle_payload(self, payload: object) -> dict[str, object] | None:
+        """Return a JSON-RPC response object, or None for notifications."""
+        with self._lock:
+            return self._handle_payload_unlocked(payload)
+
     def _handle_line(self, raw: bytes, stdout: BinaryIO) -> None:
         try:
             text = raw.decode("utf-8")
@@ -177,31 +187,25 @@ class McpStdioServer:
             _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
             return
         try:
-            payload: object = json.loads(text)
-        except json.JSONDecodeError:
+            payload: object = parse_json_value(text, what="mcp")
+        except ContractError:
             _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
             return
-        except RecursionError:
-            _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
-            return
-        except ValueError:
-            _write_json(stdout, _error_obj(None, PARSE_ERROR, "Parse error"))
-            return
+        reply = self.handle_payload(payload)
+        if reply is not None:
+            _write_json(stdout, reply)
+
+    def _handle_payload_unlocked(self, payload: object) -> dict[str, object] | None:
         if isinstance(payload, list):
-            _write_json(stdout, _error_obj(None, INVALID_REQUEST, "Invalid Request"))
-            return
+            return _error_obj(None, INVALID_REQUEST, "Invalid Request")
         if not isinstance(payload, dict):
-            _write_json(stdout, _error_obj(None, INVALID_REQUEST, "Invalid Request"))
-            return
+            return _error_obj(None, INVALID_REQUEST, "Invalid Request")
         data = cast(dict[str, object], payload)
         if "id" in data:
             try:
                 rpc_id = _jsonrpc_id(data["id"])
             except _InvalidJsonRpcId:
-                _write_json(
-                    stdout, _error_obj(None, INVALID_REQUEST, "Invalid Request")
-                )
-                return
+                return _error_obj(None, INVALID_REQUEST, "Invalid Request")
             is_notification = False
         else:
             rpc_id = None
@@ -210,40 +214,23 @@ class McpStdioServer:
             result = self._dispatch(data, is_notification=is_notification)
         except _RpcError as exc:
             if is_notification:
-                return
-            _write_json(stdout, _error_obj(rpc_id, exc.code, exc.message))
-            return
+                return None
+            return _error_obj(rpc_id, exc.code, exc.message)
         except QueryBudgetExceeded as exc:
             if is_notification:
-                return
-            _write_json(
-                stdout,
-                _result_obj(rpc_id, _tool_error(public_error_message(exc))),
-            )
-            return
+                return None
+            return _result_obj(rpc_id, _tool_error(public_error_message(exc)))
         except (ContractError, ValidationError, ValueError) as exc:
             if is_notification:
-                return
-            _write_json(
-                stdout,
-                _error_obj(
-                    rpc_id,
-                    INVALID_PARAMS,
-                    public_error_message(exc),
-                ),
-            )
-            return
+                return None
+            return _error_obj(rpc_id, INVALID_PARAMS, public_error_message(exc))
         except Exception:
             if is_notification:
-                return
-            _write_json(
-                stdout,
-                _error_obj(rpc_id, INTERNAL_ERROR, "internal error"),
-            )
-            return
+                return None
+            return _error_obj(rpc_id, INTERNAL_ERROR, "internal error")
         if is_notification or result is _NO_REPLY:
-            return
-        _write_json(stdout, _result_obj(rpc_id, result))
+            return None
+        return _result_obj(rpc_id, result)
 
     def _dispatch(self, data: dict[str, object], *, is_notification: bool) -> object:
         if data.get("jsonrpc") != JSONRPC:

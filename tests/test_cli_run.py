@@ -307,3 +307,29 @@ def test_run_help_mentions_isolation(capsys: pytest.CaptureFixture[str]) -> None
     assert "deepeval" in out
     assert "optional" in out
     assert "not a core runtime dependency" in out or "never a core" in out
+    assert "--max-workers" in out
+
+
+def test_run_rejects_invalid_max_workers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _prepare(tmp_path, n=2)
+    for value in ("0", "33"):
+        code = main(
+            [
+                "run",
+                "--vault",
+                paths["vault"],
+                "--baseline",
+                paths["baseline"],
+                "--candidate",
+                paths["candidate"],
+                "--max-workers",
+                value,
+            ]
+        )
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "max-workers" in captured.err
+        assert "Traceback" not in captured.err
+        assert HOLDOUT_PHRASE not in captured.err

@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
             "and candidate evaluations and returns APPROVE, INCONCLUSIVE, "
             "or BLOCK. Use `randi run` for trusted holdout execution; "
             "`randi compare` is for local or visible runs; `randi mcp` serves "
-            "aggregate-only tools over stdio."
+            "aggregate-only tools over stdio or loopback HTTP."
         ),
     )
     parser.add_argument(

@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Alpha **v0.3.0**. **M5–M6 is complete.** **v0.4 M1** adds Holm–Bonferroni guardrails and pre-declared slices ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) plus auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **v0.4 M2** adds zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas importers ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)). M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
+Alpha **v0.3.0**. **M5–M6 is complete.** **v0.4 M1** adds Holm–Bonferroni guardrails and pre-declared slices ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) plus auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **v0.4 M2** adds zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas importers ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)). **v0.4 M3** adds bounded `randi run --max-workers` concurrency and loopback `randi mcp --transport http` ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)). M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
 uv sync --locked
@@ -28,7 +28,7 @@ Requires Python 3.13+. Runtime dependencies: the standard library and `pydantic>
 
 ### `randi mcp`
 
-Stdio MCP server (line-delimited JSON-RPC 2.0). Tools return released aggregates and budget status only — never holdout text, `case_id`s, or per-case scores. Operator binds the budget DB, mechanism, and holdout aggregate at startup; MCP callers cannot pass vault paths or runner commands.
+MCP server. Default transport is stdio (line-delimited JSON-RPC 2.0). `--transport http` serves MCP Streamable HTTP (stateless synchronous JSON, `POST /mcp`) on loopback only (`127.0.0.1` or `::1`). Tools return released aggregates and budget status only — never holdout text, `case_id`s, or per-case scores. Operator binds the budget DB, mechanism, and holdout aggregate at startup; MCP callers cannot pass vault paths or runner commands.
 
 ```bash
 uv run randi mcp \
@@ -39,9 +39,19 @@ uv run randi mcp \
   --sigma 0.01 \
   --rng csprng \
   --holdout-score 0.62
+
+uv run randi mcp \
+  --transport http \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --allowed-origin http://127.0.0.1:3000 \
+  --budget-db budget.sqlite \
+  --mechanism thresholdout \
+  --max-budget 8 \
+  --holdout-score 0.62
 ```
 
-`--mechanism ladder` requires `--eta`. `--holdout-results` JSONL may replace `--holdout-score` (holdout candidate pass rate is computed once at start). `--rng` defaults to `csprng`. `--rng seeded` (seed `42` by default) is for tests; it is not the papers' private randomness. This is the reusable-holdout *mechanism*, not a differential-privacy guarantee.
+`--host 0.0.0.0` and other non-loopback binds fail closed (exit `2`) before any socket is opened. `--mechanism ladder` requires `--eta`. `--holdout-results` JSONL may replace `--holdout-score` (holdout candidate pass rate is computed once at start). `--rng` defaults to `csprng`. `--rng seeded` (seed `42` by default) is for tests; it is not the papers' private randomness. This is the reusable-holdout *mechanism*, not a differential-privacy guarantee.
 
 ### `randi run`
 
@@ -54,10 +64,11 @@ uv run randi run \
   --candidate "python candidate.py" \
   --cache cache.sqlite \
   --query-state queries.sqlite \
-  --config gate.toml
+  --config gate.toml \
+  --max-workers 4
 ```
 
-Commands are shlex-split into argv lists; they are never executed by a shell. `--hmac-key-env` still names an environment variable. `--max-queries` fails closed (exit `2`) when the vault counter is exhausted.
+Commands are shlex-split into argv lists; they are never executed by a shell. `--hmac-key-env` still names an environment variable. `--max-queries` fails closed (exit `2`) when the vault counter is exhausted. `--max-workers` is `1..32` (default `1`); `0` and `33` fail closed with exit `2`. Concurrent workers still use the scrubbed subprocess environment. Results are ordered by `(case_id, variant, trial)` so the verdict matches `--max-workers 1`.
 
 **`--scorer`:** `json-exact` (default) scores structured JSON stdout against `expected`. `--scorer deepeval` selects `DeepEvalRunAdapter` in the trusted job: it lazy-imports the optional `deepeval` package (`pip install deepeval`; never listed in `[project.dependencies]`). If `deepeval` is missing, the CLI fails closed with `ContractError` (exit `2`) before holdout execution continues. Unit tests inject metric callables so they stay deterministic and token-free. The Action `scorer` input maps to this flag.
 
@@ -170,7 +181,8 @@ uv run python examples/optimizer_demo/run_demo.py --trajectory overfit --tmp /tm
 | **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4:** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
 | **v0.3.0** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6:** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
 | **v0.4 M1** | Holm–Bonferroni guardrail/slice families ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)); auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)) |
-| **v0.4 M2** (this tree) | Zero-dep Promptfoo / OpenAI Evals JSONL / Ragas importers (`randi import`, [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)) |
+| **v0.4 M2** | Zero-dep Promptfoo / OpenAI Evals JSONL / Ragas importers (`randi import`, [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)) |
+| **v0.4 M3** (this tree) | Bounded `--max-workers` concurrency and loopback `randi mcp --transport http` ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 

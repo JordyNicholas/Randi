@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 from pydantic import ValidationError
 
-from randi.adapters.sqlite_util import open_sqlite
+from randi.adapters.sqlite_util import open_sqlite, rollback_sqlite
 from randi.domain.adaptive import (
     BudgetSnapshot,
     MechanismKind,
@@ -76,10 +77,11 @@ class SqliteBudgetLedger:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._mechanism = mechanism
         self._max_budget = max_budget
+        self._lock = threading.Lock()
         self._init_state()
 
     def snapshot(self) -> BudgetSnapshot:
-        with open_sqlite(self._path, what="budget") as conn:
+        with self._lock, open_sqlite(self._path, what="budget") as conn:
             try:
                 row = conn.execute(_SELECT_SQL).fetchone()
             except sqlite3.Error as exc:
@@ -90,7 +92,7 @@ class SqliteBudgetLedger:
         self,
         decide: Callable[[BudgetSnapshot], ReleaseDecision],
     ) -> ReleaseDecision:
-        with open_sqlite(self._path, what="budget") as conn:
+        with self._lock, open_sqlite(self._path, what="budget") as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(_SELECT_SQL).fetchone()
@@ -104,16 +106,16 @@ class SqliteBudgetLedger:
                     improved_int = 1 if decision.improved else 0
                 conn.execute(
                     """
-                    UPDATE budget_state SET
-                        remaining = ?,
-                        consumed = ?,
-                        r_best = ?,
-                        last_kind = ?,
-                        last_released_score = ?,
-                        last_improved = ?,
-                        threshold_gamma = ?
-                    WHERE id = 1
-                    """,
+                        UPDATE budget_state SET
+                            remaining = ?,
+                            consumed = ?,
+                            r_best = ?,
+                            last_kind = ?,
+                            last_released_score = ?,
+                            last_improved = ?,
+                            threshold_gamma = ?
+                        WHERE id = 1
+                        """,
                     (
                         decision.budget_remaining,
                         decision.next_consumed,
@@ -127,33 +129,33 @@ class SqliteBudgetLedger:
                 conn.commit()
                 return decision
             except QueryBudgetExceeded:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
             except ContractError:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
             except sqlite3.Error as exc:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise ContractError("cannot update budget") from exc
             except Exception:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
 
     def archive_and_reset(self) -> int:
         """Retire the active epoch's budget and start a fresh isolated epoch."""
-        with open_sqlite(self._path, what="budget") as conn:
+        with self._lock, open_sqlite(self._path, what="budget") as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(_SELECT_SQL).fetchone()
                 state = self._row_to_snapshot(row)
                 conn.execute(
                     """
-                    INSERT INTO budget_epoch_archive (
-                        epoch_id, remaining, consumed, max_budget, r_best,
-                        mechanism, last_kind, last_released_score,
-                        last_improved, threshold_gamma, schema_version
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
+                        INSERT INTO budget_epoch_archive (
+                            epoch_id, remaining, consumed, max_budget, r_best,
+                            mechanism, last_kind, last_released_score,
+                            last_improved, threshold_gamma, schema_version
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
                     (
                         state.epoch_id,
                         state.remaining,
@@ -173,34 +175,34 @@ class SqliteBudgetLedger:
                 next_epoch = state.epoch_id + 1
                 conn.execute(
                     """
-                    UPDATE budget_state SET
-                        remaining = ?,
-                        consumed = 0,
-                        r_best = NULL,
-                        last_kind = NULL,
-                        last_released_score = NULL,
-                        last_improved = NULL,
-                        threshold_gamma = NULL,
-                        epoch_id = ?
-                    WHERE id = 1
-                    """,
+                        UPDATE budget_state SET
+                            remaining = ?,
+                            consumed = 0,
+                            r_best = NULL,
+                            last_kind = NULL,
+                            last_released_score = NULL,
+                            last_improved = NULL,
+                            threshold_gamma = NULL,
+                            epoch_id = ?
+                        WHERE id = 1
+                        """,
                     (state.max_budget, next_epoch),
                 )
                 conn.commit()
                 return next_epoch
             except ContractError:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
             except sqlite3.Error as exc:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise ContractError("cannot update budget") from exc
             except Exception:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
 
     def consumption_by_epoch(self) -> dict[int, int]:
         """Return consumed units per epoch, including retired archive rows."""
-        with open_sqlite(self._path, what="budget") as conn:
+        with self._lock, open_sqlite(self._path, what="budget") as conn:
             try:
                 active = conn.execute(
                     "SELECT epoch_id, consumed FROM budget_state WHERE id = 1"
@@ -261,13 +263,13 @@ class SqliteBudgetLedger:
                 conn.execute(f"PRAGMA user_version = {BUDGET_SCHEMA_VERSION}")
                 conn.commit()
             except ContractError:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
             except sqlite3.Error as exc:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise ContractError("cannot initialize budget") from exc
             except Exception:
-                _rollback(conn)
+                rollback_sqlite(conn)
                 raise
 
     def _row_to_snapshot(self, row: object) -> BudgetSnapshot:
@@ -344,11 +346,7 @@ def _ensure_epoch_column(conn: sqlite3.Connection) -> None:
     )
 
 
-def _rollback(conn: sqlite3.Connection) -> None:
-    try:
-        conn.rollback()
-    except sqlite3.Error:
-        return
+_rollback = rollback_sqlite
 
 
 def _as_int(value: object) -> int:

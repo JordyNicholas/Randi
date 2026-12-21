@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 from pydantic import ValidationError
 
-from randi.adapters.sqlite_util import open_sqlite
+from randi.adapters.sqlite_util import open_sqlite, rollback_sqlite
 from randi.domain.digests import require_digest
 from randi.domain.errors import ContractError
 from randi.domain.infra import CACHE_SCHEMA_VERSION
@@ -33,6 +34,7 @@ class SqliteCache:
     def __init__(self, path: Path) -> None:
         self._path = validate_fs_path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
         with open_sqlite(self._path, what="result cache") as conn:
             try:
                 version_row = conn.execute("PRAGMA user_version").fetchone()
@@ -63,17 +65,17 @@ class SqliteCache:
             trial_index=trial_index,
             schema_version=schema_version,
         )
-        with open_sqlite(self._path, what="result cache") as conn:
+        with self._lock, open_sqlite(self._path, what="result cache") as conn:
             try:
                 row = conn.execute(
                     """
-                    SELECT result_json FROM cached_results
-                    WHERE case_digest = ?
-                      AND runner_digest = ?
-                      AND scorer_digest = ?
-                      AND trial_index = ?
-                      AND schema_version = ?
-                    """,
+                        SELECT result_json FROM cached_results
+                        WHERE case_digest = ?
+                          AND runner_digest = ?
+                          AND scorer_digest = ?
+                          AND trial_index = ?
+                          AND schema_version = ?
+                        """,
                     (
                         case_digest,
                         runner_digest,
@@ -112,15 +114,16 @@ class SqliteCache:
             schema_version=schema_version,
         )
         payload = result.model_dump_json()
-        with open_sqlite(self._path, what="result cache") as conn:
+        with self._lock, open_sqlite(self._path, what="result cache") as conn:
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO cached_results (
-                        case_digest, runner_digest, scorer_digest,
-                        trial_index, schema_version, result_json
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
+                        INSERT OR REPLACE INTO cached_results (
+                            case_digest, runner_digest, scorer_digest,
+                            trial_index, schema_version, result_json
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
                     (
                         case_digest,
                         runner_digest,
@@ -132,7 +135,11 @@ class SqliteCache:
                 )
                 conn.commit()
             except sqlite3.Error as exc:
+                rollback_sqlite(conn)
                 raise ContractError("cannot write cache") from exc
+            except Exception:
+                rollback_sqlite(conn)
+                raise
 
 
 class NullCache:

@@ -1,16 +1,21 @@
-"""WAL is configured once; busy timeout stays 30s. No holdout text."""
+"""WAL is configured once; busy timeout is 5s. No holdout text."""
 
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from tests.helpers import case_result
 
 from randi.adapters.sqlite_budget import SqliteBudgetLedger
-from randi.adapters.sqlite_util import open_sqlite
+from randi.adapters.sqlite_cache import SqliteCache
+from randi.adapters.sqlite_util import SQLITE_BUSY_TIMEOUT_MS, open_sqlite
 from randi.domain.adaptive import MechanismKind
+from randi.domain.digests import sha256_json
 from randi.domain.errors import ContractError
+from randi.domain.infra import CACHE_SCHEMA_VERSION
 
 
 def test_delete_mode_db_is_upgraded_to_wal_then_stays_wal(tmp_path: Path) -> None:
@@ -48,7 +53,7 @@ def test_open_sqlite_keeps_wal_and_busy_timeout(tmp_path: Path) -> None:
     assert mode is not None
     assert str(mode[0]).lower() == "wal"
     assert timeout is not None
-    assert int(timeout[0]) == 30000
+    assert int(timeout[0]) == 5000
 
 
 def test_open_sqlite_maps_directory_to_contract_error(tmp_path: Path) -> None:
@@ -68,3 +73,42 @@ def test_open_sqlite_maps_execute_error_to_cannot_use(tmp_path: Path) -> None:
         open_sqlite(path, what="cache") as conn,
     ):
         conn.execute("THIS IS NOT VALID SQL")
+
+
+def test_concurrent_cache_puts_keep_wal_and_busy_timeout(tmp_path: Path) -> None:
+    path = tmp_path / "cache.sqlite"
+    cache = SqliteCache(path)
+    runner = sha256_json("runner")
+    scorer = sha256_json("scorer")
+
+    def write(index: int) -> None:
+        cache.put(
+            case_digest=sha256_json(f"case-{index}"),
+            runner_digest=runner,
+            scorer_digest=scorer,
+            trial_index=0,
+            schema_version=CACHE_SCHEMA_VERSION,
+            result=case_result(case_id=f"h-{index}", passed=True),
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(16)))
+    loaded = cache.get(
+        case_digest=sha256_json("case-0"),
+        runner_digest=runner,
+        scorer_digest=scorer,
+        trial_index=0,
+        schema_version=CACHE_SCHEMA_VERSION,
+    )
+    assert loaded is not None
+    assert loaded.passed is True
+    with open_sqlite(path, what="cache") as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()
+        timeout = conn.execute("PRAGMA busy_timeout").fetchone()
+    assert mode is not None
+    assert str(mode[0]).lower() == "wal"
+    assert timeout is not None
+    assert int(timeout[0]) == SQLITE_BUSY_TIMEOUT_MS
+    SqliteBudgetLedger(
+        tmp_path / "budget.sqlite", max_budget=2, mechanism=MechanismKind.THRESHOLDOUT
+    ).snapshot()
