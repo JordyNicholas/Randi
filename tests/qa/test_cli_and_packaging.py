@@ -19,6 +19,7 @@ SUBCOMMANDS = (
     "check-github-event",
     "github-exit",
     "mcp",
+    "vault",
 )
 
 
@@ -55,6 +56,7 @@ def test_unknown_flags_exit_two_without_traceback() -> None:
         ["check-github-event", "--not-a-real-flag"],
         ["github-exit", "--not-a-real-flag"],
         ["mcp", "--not-a-real-flag"],
+        ["vault", "--not-a-real-flag"],
     )
     for argv in samples:
         completed = _run(list(argv))
@@ -71,6 +73,9 @@ def test_missing_required_args_exit_two_without_traceback() -> None:
         ["run"],
         ["github-exit"],
         ["mcp"],
+        ["vault"],
+        ["vault", "rotate"],
+        ["vault", "epochs"],
     )
     for argv in samples:
         completed = _run(list(argv))

@@ -2,7 +2,7 @@
 
 How-to for *when* work lands. Product cut: [ADR 0001](decisions/0001-positioning-license-and-scope.md). Ports: [ADR 0002](decisions/0002-hexagonal-architecture-and-gradual-ports.md).
 
-Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). **v0.3 (M5–M6) is complete:** MCP adaptive-budget oracle (FR-21) plus the optimizer consumer demo (FR-20).
+Randi is a **library + CLI**. Trusted `randi run` is M3. The GitHub Action, fork policy, `GitHubReporter`, and DeepEval **run** adapter are M4 (rest of v0.2). **v0.3 (M5–M6) is complete:** MCP adaptive-budget oracle (FR-21) plus the optimizer consumer demo (FR-20). **v0.4 M1 (Statistics & Holdout)** adds Holm–Bonferroni guardrail/slice families ([ADR 0012](decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) and auditable vault epochs ([ADR 0013](decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)).
 
 ## v0.1 (M0–M2) — deterministic core
 
@@ -65,6 +65,14 @@ Design review of `confident-ai/deepeval` 4.3.6 (`pyproject.toml`, commit `125713
 
 LangGraph is not part of the core. If a demo uses it, it is optional orchestration.
 
+## v0.4 — statistics, holdout rotation, and follow-ups
+
+### M1 — Holm–Bonferroni families and auditable holdout rotation (this milestone)
+
+* Two separate Holm–Bonferroni families: global `guardrail_metrics` and pre-declared `slices`, each with its own $\alpha$ (default `0.05`). Combined bound $FWER_{\text{total}} \le \alpha_{\text{guardrails}} + \alpha_{\text{slices}}$ by Boole's inequality ([ADR 0012](decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)).
+* Slices must be declared in policy (`min_slice_n=20`, floor `10`; `strict_slices=False` warns, `True` is fail-closed `INCONCLUSIVE`). Undeclared tags are ignored.
+* `randi vault rotate` / `randi vault epochs`: monotonic `epoch_id`, fresh HMAC key, isolated query/adaptive budget, digest-only ledger, fail-closed overlap with audited `--allow-overlap --reason` ([ADR 0013](decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)).
+
 ## Unverified items
 
 Copied here so the roadmap cannot “forget” them:
@@ -78,6 +86,5 @@ Copied here so the roadmap cannot “forget” them:
 * Construct-validity checking (no tool can do this for you).
 * Observability dashboards.
 * Replacing unit tests.
-* Holm correction for many guards (not sourced; not applied).
 * Adaptive k / SPRT (mentioned in other READMEs; primary source not opened).
 * Science magazine version of “the reusable holdout” (only the arXiv was opened).

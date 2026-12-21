@@ -6,7 +6,14 @@ import html
 from typing import cast
 
 from randi.domain.infra import TRUSTED_RUN_SOURCE
-from randi.domain.models import GateReport, Policy, SplitSummary, TamperFinding
+from randi.domain.models import (
+    GateReport,
+    GuardrailResult,
+    Policy,
+    SliceSummary,
+    SplitSummary,
+    TamperFinding,
+)
 
 _LOCAL_NOTICE = (
     "`randi compare` is for local or visible runs. Use `randi run` for "
@@ -83,6 +90,14 @@ class MarkdownReporter:
         lines.extend(["", "## Splits"])
         for summary in report.summaries:
             lines.extend(_split_lines(summary))
+        if report.guardrails:
+            lines.extend(["", "## Guardrails"])
+            for item in report.guardrails:
+                lines.extend(_guardrail_lines(item))
+        if report.slice_summaries:
+            lines.extend(["", "## Slices"])
+            for item in report.slice_summaries:
+                lines.extend(_slice_lines(item))
         lines.append("")
         return "\n".join(lines)
 
@@ -149,4 +164,34 @@ def _split_lines(summary: SplitSummary) -> list[str]:
         f"- confident_error_rate_candidate: {summary.confident_error_rate_candidate}",
         f"- infra_error_rate_baseline: {summary.infra_error_rate_baseline}",
         f"- infra_error_rate_candidate: {summary.infra_error_rate_candidate}",
+    ]
+
+
+def _guardrail_lines(item: GuardrailResult) -> list[str]:
+    return [
+        "",
+        f"### {sanitize_external(item.name)}",
+        f"- n_cases: {item.n_cases}",
+        f"- delta: {item.delta}",
+        f"- ci_low: {item.ci_low}",
+        f"- ci_high: {item.ci_high}",
+        f"- raw_p: {item.raw_p}",
+        f"- adjusted_p: {item.adjusted_p}",
+        f"- status: {item.status}",
+    ]
+
+
+def _slice_lines(item: SliceSummary) -> list[str]:
+    return [
+        "",
+        f"### {sanitize_external(item.slice_name)}",
+        f"- n_cases: {item.n_cases}",
+        f"- pass_rate_baseline: {item.pass_rate_baseline}",
+        f"- pass_rate_candidate: {item.pass_rate_candidate}",
+        f"- delta: {item.delta}",
+        f"- ci_low: {item.ci_low}",
+        f"- ci_high: {item.ci_high}",
+        f"- raw_p: {item.raw_p}",
+        f"- adjusted_p: {item.adjusted_p}",
+        f"- status: {item.status}",
     ]

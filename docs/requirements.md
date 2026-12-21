@@ -29,6 +29,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | FR-19 | Thin GitHub Action wraps the CLI, comments aggregates, applies fork policy | M4 | 0001, 0005, 0006, 0008 |
 | FR-20 | Optimizer loop (DSPy/GEPA) as a demo/consumer, not as the gate | M6 | 0001, 0010 |
 | FR-21 | MCP server exposes aggregates only, with Thresholdout/Ladder query budget | M5 | 0001, 0009 |
+| FR-22 | Holm–Bonferroni over two families: `guardrail_metrics` and pre-declared `slices` | v0.4 M1 | 0012 |
+| FR-23 | Auditable holdout rotation: monotonic epochs, fresh HMAC key, isolated budget, fail-closed overlap | v0.4 M1 | 0013 |
 
 ## Non-functional requirements
 

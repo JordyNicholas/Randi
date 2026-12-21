@@ -172,7 +172,7 @@ def zero_leak(world: World) -> None:
 def schema_fail_closed(world: World) -> None:
     assert world.schema_error is not None
     assert "schema" in world.schema_error
-    assert BUDGET_SCHEMA_VERSION == 2
+    assert BUDGET_SCHEMA_VERSION == 3
 
 
 @then("stderr does not contain holdout-vault.jsonl")
