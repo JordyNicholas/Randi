@@ -20,6 +20,7 @@ SUBCOMMANDS = (
     "github-exit",
     "mcp",
     "vault",
+    "import",
 )
 
 
@@ -57,6 +58,7 @@ def test_unknown_flags_exit_two_without_traceback() -> None:
         ["github-exit", "--not-a-real-flag"],
         ["mcp", "--not-a-real-flag"],
         ["vault", "--not-a-real-flag"],
+        ["import", "--not-a-real-flag"],
     )
     for argv in samples:
         completed = _run(list(argv))
@@ -76,6 +78,10 @@ def test_missing_required_args_exit_two_without_traceback() -> None:
         ["vault"],
         ["vault", "rotate"],
         ["vault", "epochs"],
+        ["import"],
+        ["import", "promptfoo"],
+        ["import", "openai-evals"],
+        ["import", "ragas"],
     )
     for argv in samples:
         completed = _run(list(argv))

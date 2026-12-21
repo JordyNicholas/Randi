@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from pathlib import Path, PurePosixPath
@@ -62,7 +63,11 @@ def matches_protected_glob(path: str, pattern: str) -> bool:
 
 
 def read_text_limited(
-    path: Path, *, max_bytes: int = MAX_INPUT_BYTES, what: str = "input"
+    path: Path,
+    *,
+    max_bytes: int = MAX_INPUT_BYTES,
+    what: str = "input",
+    follow_symlinks: bool = True,
 ) -> str:
     """Read UTF-8 text with a hard size cap. Does not echo file contents.
 
@@ -74,10 +79,12 @@ def read_text_limited(
     cannot silently truncate a valid file. This is Python-heap bounded; it
     is not a process RSS limit.
 
-    Symlinks are intentionally followed (no ``O_NOFOLLOW``): legitimate
+    Symlinks are followed by default (no ``O_NOFOLLOW``): legitimate
     workspaces and fixtures may symlink configs or inputs. ``S_ISREG`` on
     the opened fd and the ``max_bytes`` cap still enforce a regular file
-    and a size bound after the follow.
+    and a size bound after the follow. Artifact importers pass
+    ``follow_symlinks=False`` so the open uses ``O_NOFOLLOW`` and cannot
+    race a symlink swap (TOCTOU).
     """
     validate_fs_path(path)
     flags = os.O_RDONLY
@@ -85,6 +92,8 @@ def read_text_limited(
         flags |= os.O_CLOEXEC
     if hasattr(os, "O_NONBLOCK"):
         flags |= os.O_NONBLOCK
+    if not follow_symlinks and hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     fd = -1
     try:
         fd = os.open(os.fspath(path), flags)
@@ -100,6 +109,8 @@ def read_text_limited(
     except OSError as exc:
         if fd >= 0:
             os.close(fd)
+        if not follow_symlinks and exc.errno in {errno.ELOOP, errno.EMLINK}:
+            raise ContractError(f"{what} must not be a symlink") from exc
         raise ContractError(f"cannot read {what}: {type(exc).__name__}") from exc
     if len(data) > max_bytes:
         raise ContractError(f"{what} exceeds size limit")

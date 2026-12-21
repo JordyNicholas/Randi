@@ -31,6 +31,7 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | FR-21 | MCP server exposes aggregates only, with Thresholdout/Ladder query budget | M5 | 0001, 0009 |
 | FR-22 | Holm–Bonferroni over two families: `guardrail_metrics` and pre-declared `slices` | v0.4 M1 | 0012 |
 | FR-23 | Auditable holdout rotation: monotonic epochs, fresh HMAC key, isolated budget, fail-closed overlap | v0.4 M1 | 0013 |
+| FR-24 | Zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas artifact importers (`randi import`) emit `CaseResult` JSONL | v0.4 M2 | 0014 |
 
 ## Non-functional requirements
 
@@ -68,6 +69,7 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | SEC-10 | CI `run:` steps do not interpolate untrusted PR/branch metadata in the shell | M0 | 0006 |
 | SEC-11 | Milestone security audits are stored **outside** this repository | ongoing | 0006 |
 | SEC-12 | Import-mode DeepEval JSON is not a trusted holdout producer | M2 | 0002 |
+| SEC-13 | Artifact importers refuse `..` / symlinks, cap JSON/CSV size and nesting, and never echo prompts or documents | v0.4 M2 | 0014 |
 
 ## Conservative policy defaults (NFR-11)
 

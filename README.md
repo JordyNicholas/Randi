@@ -16,7 +16,7 @@ Dupin is a **separate** project. It can consume Randi offline (CLI / JSONL). Ran
 
 ## Status
 
-Alpha **v0.3.0**. **M5–M6 is complete.** **v0.4 M1** adds Holm–Bonferroni guardrails and pre-declared slices ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) plus auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
+Alpha **v0.3.0**. **M5–M6 is complete.** **v0.4 M1** adds Holm–Bonferroni guardrails and pre-declared slices ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)) plus auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)). **v0.4 M2** adds zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas importers ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)). M6 ships a deterministic optimizer *consumer* demo ([ADR 0010](docs/decisions/0010-optimizer-as-consumer-not-the-gate.md)): Randi's core still does not propose prompt or config changes. M5 ships `randi mcp` (aggregates only, Thresholdout / Ladder query budget, [ADR 0009](docs/decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)). M4 still ships a thin GitHub Action, fail-closed fork policy, `GitHubReporter`, and optional DeepEval **run** mode on top of M3 trusted `randi run`. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
 uv sync --locked
@@ -90,6 +90,24 @@ uv run randi check-github-event --event-path "$GITHUB_EVENT_PATH" --event-name "
 
 The composite Action at [`action.yml`](action.yml) installs Randi, runs this guard, invokes `compare` or `run`, and maps CLI exit `10` to a non-blocking `::warning::` by default (`randi github-exit`). Example workflows: [examples/workflows/](examples/workflows/).
 
+### `randi import`
+
+Map static Promptfoo JSON, OpenAI Evals JSONL, or Ragas JSON/JSONL/CSV artifacts
+to a paired `CaseResult` JSONL file. These importers never import or execute
+vendor SDKs. Every record needs an explicit `case_id` (or `sample_id`). Optional
+`--slice-field` copies string tags onto `CaseResult.slices` for M1 pre-declared
+slice tests.
+
+```bash
+uv run randi import promptfoo --baseline pf-base.json --candidate pf-cand.json --out paired.jsonl
+uv run randi import openai-evals --baseline ev-base.jsonl --candidate ev-cand.jsonl --out paired.jsonl
+uv run randi import ragas --baseline ragas-base.csv --candidate ragas-cand.csv --out paired.jsonl \
+  --format csv --slice-field lang --pass-threshold 0.5
+```
+
+Import mode is for local or `visible` use, not a trusted holdout producer.
+Details: [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md).
+
 ### `randi vault`
 
 Rotate a sealed holdout directory to a new epoch (`--new-holdout` JSONL). Exact `case_digest` overlap with the previous epoch is refused unless `--allow-overlap --reason` is set. Each epoch mints a new HMAC key and a fresh query/adaptive budget. `vault epochs` lists digest-only records (no plaintext holdout).
@@ -151,7 +169,8 @@ uv run python examples/optimizer_demo/run_demo.py --trajectory overfit --tmp /tm
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
 | **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4:** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
 | **v0.3.0** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6:** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
-| **v0.4 M1** (this tree) | Holm–Bonferroni guardrail/slice families ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)); auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)) |
+| **v0.4 M1** | Holm–Bonferroni guardrail/slice families ([ADR 0012](docs/decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)); auditable holdout vault epochs ([ADR 0013](docs/decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)) |
+| **v0.4 M2** (this tree) | Zero-dep Promptfoo / OpenAI Evals JSONL / Ragas importers (`randi import`, [ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
 

@@ -1,0 +1,25 @@
+{
+  "scores": [
+    {
+      "case_id": "invoice-1",
+      "passed": false,
+      "faithfulness": 0.2,
+      "answer_relevancy": 0.2,
+      "latency_ms": 12.5,
+      "cost_usd": 0.01,
+      "tokens_in": 11,
+      "tokens_out": 7,
+      "lang": "lang:en"
+    },
+    {
+      "id": "invoice-2",
+      "faithfulness": 0.1,
+      "answer_relevancy": 0.1,
+      "latency_ms": 9.0,
+      "cost_usd": 0.02,
+      "tokens_in": 8,
+      "tokens_out": 3,
+      "lang": "lang:en"
+    }
+  ]
+}

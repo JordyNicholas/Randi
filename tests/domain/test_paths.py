@@ -151,6 +151,15 @@ def test_read_text_limited_follows_symlink_to_regular_file(tmp_path: Path) -> No
     assert read_text_limited(link, what="input") == "via-link"
 
 
+def test_read_text_limited_nofollow_rejects_symlink(tmp_path: Path) -> None:
+    target = tmp_path / "real.txt"
+    target.write_text("via-link", encoding="utf-8")
+    link = tmp_path / "link.txt"
+    link.symlink_to(target)
+    with pytest.raises(ContractError, match="symlink"):
+        read_text_limited(link, what="input", follow_symlinks=False)
+
+
 def test_read_text_limited_assembles_short_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
