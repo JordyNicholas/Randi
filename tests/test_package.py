@@ -17,7 +17,7 @@ def test_package_import_exposes_version() -> None:
     assert isinstance(randi.__version__, str)
     assert randi.__version__
     assert randi.__version__ == version("randi")
-    assert randi.__version__ == "0.3.0"
+    assert randi.__version__ == "0.4.0"
 
 
 def test_hexagonal_packages_import() -> None:
