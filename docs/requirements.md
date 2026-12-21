@@ -32,6 +32,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | FR-22 | Holm–Bonferroni over two families: `guardrail_metrics` and pre-declared `slices` | v0.4 M1 | 0012 |
 | FR-23 | Auditable holdout rotation: monotonic epochs, fresh HMAC key, isolated budget, fail-closed overlap | v0.4 M1 | 0013 |
 | FR-24 | Zero-dep Promptfoo, OpenAI Evals JSONL, and Ragas artifact importers (`randi import`) emit `CaseResult` JSONL | v0.4 M2 | 0014 |
+| FR-25 | `randi run --max-workers` (`1..32`, default `1`) runs sealed cases concurrently with deterministic `(case_id, variant, trial)` order | v0.4 M3 | 0015 |
+| FR-26 | `randi mcp --transport http` serves the stdio MCP oracle over loopback Streamable HTTP | v0.4 M3 | 0015 |
 
 ## Non-functional requirements
 
@@ -70,6 +72,8 @@ Binding decisions: [docs/decisions/](decisions/). Glossary: [glossary.md](glossa
 | SEC-11 | Milestone security audits are stored **outside** this repository | ongoing | 0006 |
 | SEC-12 | Import-mode DeepEval JSON is not a trusted holdout producer | M2 | 0002 |
 | SEC-13 | Artifact importers refuse `..` / symlinks, cap JSON/CSV size and nesting, and never echo prompts or documents | v0.4 M2 | 0014 |
+| SEC-14 | HTTP MCP binds only `127.0.0.1` / `::1`; `Host` and `Origin` allowlists fail closed; body cap 1 MiB; no `Mcp-Session-Id` | v0.4 M3 | 0015 |
+| SEC-15 | Concurrent run workers and HTTP MCP requests cannot overspend the adaptive budget or corrupt SQLite (WAL + `busy_timeout` + RPC lock) | v0.4 M3 | 0015 |
 
 ## Conservative policy defaults (NFR-11)
 

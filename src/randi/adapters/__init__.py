@@ -14,6 +14,7 @@ from randi.adapters.json_reporter import JsonReporter
 from randi.adapters.json_scorer import CallableScorer, JsonExactScorer
 from randi.adapters.jsonl import JsonlSource
 from randi.adapters.markdown import MarkdownReporter
+from randi.adapters.mcp_http import McpHttpService
 from randi.adapters.mcp_stdio import McpStdioServer
 from randi.adapters.openai_evals_import import OpenAIEvalsImportAdapter
 from randi.adapters.promptfoo_import import PromptfooImportAdapter
@@ -33,6 +34,7 @@ __all__ = [
     "JsonlHoldoutVault",
     "JsonlSource",
     "MarkdownReporter",
+    "McpHttpService",
     "McpStdioServer",
     "NullCache",
     "OpenAIEvalsImportAdapter",

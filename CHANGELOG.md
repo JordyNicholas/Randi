@@ -16,6 +16,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
   Explicit `case_id` is required; optional `--slice-field` feeds
   pre-declared slices.
+- Bounded trusted-run concurrency: `randi run --max-workers` (`1..32`,
+  default `1`) uses stdlib `ThreadPoolExecutor` and sorts results by
+  `(case_id, variant, trial)` so the gate verdict matches sequential
+  execution ([ADR 0015](docs/decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)).
+- Loopback MCP Streamable HTTP: `randi mcp --transport http` on
+  `127.0.0.1` / `::1` only (SEP-3609 stateless JSON `POST /mcp`). Stdio
+  remains the default transport.
+
+### Security
+
+- HTTP MCP fail-closes non-loopback `--host`, rejects DNS-rebinding
+  `Host` headers and disallowed `Origin`s with `403`, caps JSON bodies
+  at 1 MiB (`413`), and never emits `Mcp-Session-Id` or holdout content.
+- HTTP/1.1 error responses set `Connection: close` so unread bodies
+  cannot be parsed as a smuggled next request; duplicate `Host` /
+  `Origin` / `Content-Length` / `Transfer-Encoding` headers are
+  rejected; non-ASCII `Content-Length` is `400` without a stderr
+  traceback.
+- SQLite connections set `PRAGMA journal_mode=WAL` and
+  `PRAGMA busy_timeout=5000` so concurrent workers and HTTP requests
+  cannot corrupt the budget ledger or result cache.
 
 ## [0.3.0] - 2026-12-20
 

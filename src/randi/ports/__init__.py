@@ -40,6 +40,7 @@ class InvocationOutcome:
     stdout: bytes
     stderr: bytes
     latency_ms: float
+    cost_usd: float | None = None
 
 
 class AppRunner(Protocol):

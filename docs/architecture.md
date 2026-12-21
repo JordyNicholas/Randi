@@ -1,6 +1,6 @@
 # Architecture
 
-Randi is a hexagonal (ports-and-adapters) promotion gate. The domain is a pure function from paired eval results + tamper findings + policy to a verdict. I/O lives in adapters. Driving adapters (CLI, including trusted `randi run`, the thin GitHub Action in M4, and `randi mcp` in M5) call the same domain. v0.3 optimizer loops are **consumers** under `examples/optimizer_demo/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
+Randi is a hexagonal (ports-and-adapters) promotion gate. The domain is a pure function from paired eval results + tamper findings + policy to a verdict. I/O lives in adapters. Driving adapters (CLI, including trusted `randi run`, the thin GitHub Action in M4, and `randi mcp` in M5 / v0.4 M3 HTTP) call the same domain. v0.3 optimizer loops are **consumers** under `examples/optimizer_demo/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 
 This document is **explanation** (Diátaxis). Binding decisions are in [docs/decisions/](decisions/). Requirements IDs are in [requirements.md](requirements.md).
 
@@ -65,6 +65,7 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * M6: `examples/optimizer_demo/` is a DSPy/GEPA-style consumer. It is not imported by `src/randi/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 * v0.4 M1: `GuardrailResult` / `SliceSummary` on `GateReport`; `randi vault rotate` and `randi vault epochs`.
 * v0.4 M2: `randi import promptfoo|openai-evals|ragas` zero-dep artifact importers ([ADR 0014](decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
+* v0.4 M3: `randi run --max-workers` (`ThreadPoolExecutor`, 1..32, deterministic `(case_id, variant, trial)` order) and loopback MCP Streamable HTTP (`randi mcp --transport http`, stdlib `ThreadingHTTPServer`, SEP-3609 stateless JSON) ([ADR 0015](decisions/0015-bounded-concurrency-and-loopback-mcp-http.md)). SQLite uses WAL + `busy_timeout=5000`.
 
 ## Verdicts
 
@@ -76,7 +77,7 @@ CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/i
 
 ## Security boundaries
 
-[ADR 0006](decisions/0006-change-inspector-and-security-controls.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md), [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), and [ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md): origin-aware inspection, HMAC-SHA256 vault fingerprints (no plaintext holdout to the inspector), pinned Action SHAs, `shell=False`, scrubbed candidate subprocess, digest-keyed SQLite cache, fail-closed vault query counter, Markdown escaping, `gate.toml` path checks, fail-closed fork policy, aggregates-only GitHub reporting, operator-bound MCP with a Thresholdout/Ladder query budget, optimizer loops outside the core. Milestone security audits live **outside** this repo.
+[ADR 0006](decisions/0006-change-inspector-and-security-controls.md), [ADR 0007](decisions/0007-trusted-execution-boundary.md), [ADR 0008](decisions/0008-github-action-fork-policy-and-deepeval-run.md), [ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md), [ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md), and [ADR 0015](decisions/0015-bounded-concurrency-and-loopback-mcp-http.md): origin-aware inspection, HMAC-SHA256 vault fingerprints (no plaintext holdout to the inspector), pinned Action SHAs, `shell=False`, scrubbed candidate subprocess, digest-keyed SQLite cache, fail-closed vault query counter, Markdown escaping, `gate.toml` path checks, fail-closed fork policy, aggregates-only GitHub reporting, operator-bound MCP with a Thresholdout/Ladder query budget, loopback-only HTTP MCP with Host/Origin allowlists, optimizer loops outside the core. Milestone security audits live **outside** this repo.
 
 ## What is not in the core
 

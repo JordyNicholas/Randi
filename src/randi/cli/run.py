@@ -15,7 +15,7 @@ from randi.adapters.holdout_vault import JsonlHoldoutVault
 from randi.adapters.json_scorer import JsonExactScorer
 from randi.adapters.sqlite_cache import NullCache, SqliteCache
 from randi.adapters.subprocess_runner import SubprocessAppRunner
-from randi.application.orchestrator import run_trusted
+from randi.application.orchestrator import require_max_workers, run_trusted
 from randi.cli.exits import reject_inconclusive_flag_conflict
 from randi.cli.github_event import enforce_fork_policy
 from randi.cli.github_report import add_github_report_arguments, emit_report
@@ -62,6 +62,12 @@ def configure_run_parser(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument("--k", type=int, default=1, help="Trials per case (default: 1)")
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=1,
+        help="Bounded worker pool size (1..32, default: 1)",
+    )
     parser.add_argument(
         "--timeout",
         type=float,
@@ -169,6 +175,7 @@ def run_run(args: argparse.Namespace) -> int:
             k=args.k,
             policy=policy,
             tamper_findings=findings,
+            max_workers=require_max_workers(args.max_workers),
         )
         return emit_report(args, report)
     except (ContractError, ValidationError, OSError, ValueError) as exc:

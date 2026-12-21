@@ -9,16 +9,21 @@ from pathlib import Path
 
 from randi.domain.errors import ContractError
 
+SQLITE_BUSY_TIMEOUT_MS = 5000
+SQLITE_CONNECT_TIMEOUT_S = SQLITE_BUSY_TIMEOUT_MS / 1000.0
+
 
 @contextlib.contextmanager
 def open_sqlite(path: Path, *, what: str) -> Generator[sqlite3.Connection]:
     try:
-        conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+        conn = sqlite3.connect(
+            path, timeout=SQLITE_CONNECT_TIMEOUT_S, isolation_level=None
+        )
     except sqlite3.Error as exc:
         raise ContractError(f"cannot open {what}") from exc
     try:
         try:
-            _ensure_wal(conn)
+            _prepare_connection(conn)
         except sqlite3.Error as exc:
             raise ContractError(f"cannot open {what}") from exc
         try:
@@ -30,13 +35,16 @@ def open_sqlite(path: Path, *, what: str) -> Generator[sqlite3.Connection]:
             conn.close()
 
 
-def _ensure_wal(conn: sqlite3.Connection) -> None:
-    """Set WAL only when the file is not already in WAL.
+def rollback_sqlite(conn: sqlite3.Connection) -> None:
+    try:
+        conn.rollback()
+    except sqlite3.Error:
+        return
 
-    ``sqlite3.connect(..., timeout=30)`` keeps the 30s busy timeout.
-    Re-running ``PRAGMA journal_mode=WAL`` on every snapshot/transact is
-    unnecessary once WAL is active and can contend under multi-process load.
-    """
+
+def _prepare_connection(conn: sqlite3.Connection) -> None:
+    """WAL once if needed; always set a 5s busy timeout (ADR 0015)."""
+    conn.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
     row = conn.execute("PRAGMA journal_mode").fetchone()
     mode = "" if row is None else str(row[0]).lower()
     if mode != "wal":

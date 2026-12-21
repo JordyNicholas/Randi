@@ -23,18 +23,44 @@ from randi.domain.noise import CsprngNoise, NoiseFamily, SeededNoise
 from randi.domain.paths import validate_fs_path
 from randi.domain.sanitize import public_error_message
 
-MCP_HELP = "Serve aggregate-only MCP tools over stdio JSON-RPC 2.0"
+MCP_HELP = "Serve aggregate-only MCP tools over stdio or loopback HTTP"
 MCP_DESCRIPTION = (
-    "Start a Model Context Protocol server on stdin/stdout (line-delimited "
-    "JSON-RPC 2.0). Tools return aggregates and gate decisions only: never "
-    "holdout text, prompts, expected or actual outputs, per-case scores, or "
-    "holdout case identifiers. Operator binds --config, --vault, --budget-db, "
-    "--mechanism, and holdout inputs at process start. MCP callers cannot "
-    "override vault paths, runner commands, or the budget database."
+    "Start a Model Context Protocol server. Default transport is stdio "
+    "(line-delimited JSON-RPC 2.0). `--transport http` binds Streamable HTTP "
+    "on loopback only (127.0.0.1 or ::1). Tools return aggregates and gate "
+    "decisions only: never holdout text, prompts, expected or actual outputs, "
+    "per-case scores, or holdout case identifiers. Operator binds --config, "
+    "--vault, --budget-db, --mechanism, and holdout inputs at process start. "
+    "MCP callers cannot override vault paths, runner commands, or the budget "
+    "database."
 )
 
 
 def configure_mcp_parser(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "http"),
+        default="stdio",
+        help="MCP transport (default: stdio)",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Loopback bind address for --transport http (127.0.0.1 or ::1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="TCP port for --transport http (0..65535; 0 = ephemeral)",
+    )
+    parser.add_argument(
+        "--allowed-origin",
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help="Exact Origin allowlist entry for HTTP CSRF defense (repeatable)",
+    )
     parser.add_argument(
         "--budget-db",
         required=True,
@@ -134,12 +160,33 @@ _PUBLIC_STARTUP_MESSAGES: frozenset[str] = frozenset(
         "invalid request",
         "budget exhausted",
         "internal error",
+        "host must be loopback",
+        "invalid port",
+        "invalid allowed origin",
     }
 )
 
 
 def run_mcp(args: argparse.Namespace) -> int:
     try:
+        transport = getattr(args, "transport", "stdio") or "stdio"
+        if transport == "http":
+            from randi.adapters.mcp_http import (
+                serve_mcp_http,
+                validate_allowed_origin,
+                validate_bind_host,
+                validate_port,
+            )
+
+            host = getattr(args, "host", "127.0.0.1")
+            port = getattr(args, "port", 8765)
+            origins = tuple(getattr(args, "allowed_origin", None) or ())
+            validate_bind_host(host)
+            validate_port(port)
+            for origin in origins:
+                validate_allowed_origin(origin)
+            server = build_mcp_server(args)
+            return serve_mcp_http(server, host=host, port=port, allowed_origins=origins)
         server = build_mcp_server(args)
         return server.serve(sys.stdin.buffer, sys.stdout.buffer)
     except Exception as exc:
