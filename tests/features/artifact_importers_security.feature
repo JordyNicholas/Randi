@@ -13,6 +13,7 @@ Feature: Artifact importer security invariants
       | promptfoo    |
       | openai-evals |
       | ragas-json   |
+      | ragas-jsonl  |
       | ragas-csv    |
 
   Scenario Outline: Positional case_id is rejected without leaking secrets

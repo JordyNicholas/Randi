@@ -12,6 +12,7 @@ from randi.adapters.artifact_import import (
     first_case_id,
     load_artifact_text,
     mapped_case,
+    mapped_metric,
     optional_nonneg_float,
     optional_nonneg_int,
     parse_jsonl_objects,
@@ -32,6 +33,7 @@ class _Accumulator:
     case_id: str
     passed: bool | None = None
     saw_match: bool = False
+    saw_metrics: bool = False
     saw_result: bool = False
     latency_ms: float | None = None
     cost_usd: float | None = None
@@ -123,6 +125,8 @@ def _merge(
     data = _data(event)
     slices = extract_slices(event, slice_field)
     if slices:
+        if acc.slices and acc.slices != slices:
+            raise ContractError("OpenAI Evals import has conflicting slices")
         acc.slices = slices
     pass_event = typ == "match" or _has_pass_signal(event, data)
     metrics_event = typ == "metrics" or _has_metric_fields(event, data)
@@ -133,6 +137,9 @@ def _merge(
         acc.saw_result = True
         acc.passed = _passed(event, data)
     if metrics_event:
+        if acc.saw_metrics:
+            raise ContractError("OpenAI Evals import contains duplicate metrics")
+        acc.saw_metrics = True
         acc.saw_result = True
         _apply_metrics(acc, event, data)
         if acc.passed is None:
@@ -206,5 +213,7 @@ def _apply_metrics(
             number = optional_nonneg_float(value, what=key)
             if number is None:
                 continue
-            acc.metrics.append(MetricResult(name=key, score=number))
+            acc.metrics.append(
+                mapped_metric(name=key, score=number, what="OpenAI Evals import")
+            )
             break

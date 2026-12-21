@@ -116,3 +116,129 @@ def test_nan_inf_helpers_reject() -> None:
         optional_nonneg_int(-1, what="tokens_in")
     assert optional_nonneg_float(None, what="latency_ms") is None
     assert optional_nonneg_int(4, what="tokens_in") == 4
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_json_rejects_non_rfc8259_constants(literal: str) -> None:
+    text = '{"score": ' + literal + "}"
+    with pytest.raises(ContractError, match="malformed") as exc_info:
+        parse_json_value(text, what="import")
+    assert literal not in str(exc_info.value)
+    parsed_string = parse_json_value('{"score": "' + literal + '"}', what="import")
+    assert isinstance(parsed_string, dict)
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_jsonl_rejects_non_rfc8259_constants(literal: str) -> None:
+    line = '{"sample_id": "a", "score": ' + literal + "}\n"
+    with pytest.raises(ContractError, match="malformed") as exc_info:
+        parse_jsonl_objects(line, what="import")
+    assert literal not in str(exc_info.value)
+
+
+def test_jsonl_truncated_and_non_object_are_rejected() -> None:
+    with pytest.raises(ContractError, match="malformed"):
+        parse_jsonl_objects('{"case_id": "a"', what="import")
+    with pytest.raises(ContractError, match="object"):
+        parse_jsonl_objects("[1, 2]\n", what="import")
+    with pytest.raises(ContractError, match="object"):
+        parse_jsonl_objects('"just a string"\n', what="import")
+
+
+def test_escaped_quotes_do_not_break_string_skipping() -> None:
+    payload = json.dumps({"case_id": '"' + ("{" * 200), "passed": True})
+    check_json_nesting_depth(payload, what="import")
+    parsed = parse_json_value(payload, what="import")
+    assert isinstance(parsed, dict)
+
+
+def test_parse_csv_rows_rejects_duplicate_headers_wide_and_ragged() -> None:
+    from randi.adapters.artifact_import import MAX_CSV_COLUMNS, parse_csv_rows
+
+    with pytest.raises(ContractError, match="duplicate"):
+        parse_csv_rows("a,a\n1,2\n", what="import")
+    names = ",".join([f"c{i}" for i in range(MAX_CSV_COLUMNS + 1)])
+    values = ",".join(["x"] * (MAX_CSV_COLUMNS + 1))
+    with pytest.raises(ContractError, match="columns"):
+        parse_csv_rows(f"{names}\n{values}\n", what="import")
+    with pytest.raises(ContractError, match="columns"):
+        parse_csv_rows("a,b\n1\n", what="import")
+
+
+def test_parse_csv_rows_restores_field_size_limit() -> None:
+    import csv
+
+    from randi.adapters.artifact_import import parse_csv_rows
+
+    previous = csv.field_size_limit()
+    try:
+        csv.field_size_limit(12345)
+        marker = csv.field_size_limit()
+        parse_csv_rows("a,b\n1,2\n", what="import")
+        assert csv.field_size_limit() == marker
+        with pytest.raises(ContractError, match="empty"):
+            parse_csv_rows("", what="import")
+        assert csv.field_size_limit() == marker
+    finally:
+        csv.field_size_limit(previous)
+
+
+def test_pair_variants_rejects_slices_mismatch() -> None:
+    from randi.adapters.artifact_import import pair_variants
+
+    baseline = (case_result(case_id="x", variant="baseline", slices=("lang:en",)),)
+    candidate = (case_result(case_id="x", variant="candidate", slices=("lang:de",)),)
+    with pytest.raises(ContractError, match="slices"):
+        pair_variants(baseline, candidate)
+
+
+def test_mapped_metric_is_content_free() -> None:
+    from tests.adapters.import_support import SECRET_PROMPT
+
+    from randi.adapters.artifact_import import mapped_metric
+
+    with pytest.raises(ContractError, match="schema mapping") as exc_info:
+        mapped_metric(name="", score=1.0, what="import")
+    assert SECRET_PROMPT not in str(exc_info.value)
+    assert "input_value" not in str(exc_info.value)
+
+
+def test_atomic_write_oserror_cleans_temp_and_preserves_dest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    dest = tmp_path / "out.jsonl"
+    dest.write_text("EXISTING_TARGET\n", encoding="utf-8")
+    rows = (case_result(case_id="a", variant="baseline"),)
+
+    def boom(_src: str, _dst: str) -> None:
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(ContractError, match="cannot write"):
+        write_jsonl_atomic(dest, rows)
+    assert dest.read_text(encoding="utf-8") == "EXISTING_TARGET\n"
+    leftovers = list(tmp_path.glob(".*tmp")) + list(tmp_path.glob("*.tmp"))
+    assert leftovers == []
+
+
+def test_atomic_write_fsyncs_parent_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    dest = tmp_path / "out.jsonl"
+    rows = (case_result(case_id="a", variant="baseline"),)
+    fsync_calls = 0
+    real_fsync = os.fsync
+
+    def counting_fsync(fd: int) -> None:
+        nonlocal fsync_calls
+        fsync_calls += 1
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", counting_fsync)
+    write_jsonl_atomic(dest, rows)
+    assert dest.is_file()
+    assert fsync_calls >= 2

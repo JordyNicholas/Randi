@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import secrets
 import stat
 from collections.abc import Mapping, Sequence
@@ -33,6 +34,7 @@ MAX_LINE_BYTES = 1_048_576
 MAX_CSV_ROWS = 100_000
 MAX_CSV_CELL_BYTES = 65_536
 MAX_CSV_COLUMNS = 256
+_JSON_STRUCTURAL = re.compile(r'["{}\[\]]')
 
 
 def require_artifact_path(path: Path, *, what: str) -> Path:
@@ -55,14 +57,11 @@ def check_json_nesting_depth(
     """O(n) scan of JSON braces/brackets, ignoring quoted strings."""
     depth = 0
     in_string = False
-    escape = False
-    for char in text:
+    for match in _JSON_STRUCTURAL.finditer(text):
+        char = match.group()
+        index = match.start()
         if in_string:
-            if escape:
-                escape = False
-            elif char == "\\":
-                escape = True
-            elif char == '"':
+            if char == '"' and not _quote_is_escaped(text, index):
                 in_string = False
             continue
         if char == '"':
@@ -76,10 +75,29 @@ def check_json_nesting_depth(
             depth -= 1
 
 
+def _quote_is_escaped(text: str, index: int) -> bool:
+    backslashes = 0
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        backslashes += 1
+        cursor -= 1
+    return backslashes % 2 == 1
+
+
+def _reject_json_constant(_value: str) -> object:
+    raise ValueError("non-RFC 8259 constant")
+
+
+def _utf8_exceeds(text: str, cap: int) -> bool:
+    if len(text) * 4 <= cap:
+        return False
+    return len(text.encode("utf-8")) > cap
+
+
 def parse_json_value(text: str, *, what: str) -> object:
     check_json_nesting_depth(text, what=what)
     try:
-        return json.loads(text)
+        return json.loads(text, parse_constant=_reject_json_constant)
     except json.JSONDecodeError as exc:
         raise ContractError(f"{what} is malformed JSON") from exc
     except RecursionError as exc:
@@ -97,7 +115,7 @@ def parse_jsonl_objects(text: str, *, what: str) -> list[dict[str, object]]:
         line = raw.strip()
         if not line:
             continue
-        if len(line.encode("utf-8")) > MAX_LINE_BYTES:
+        if _utf8_exceeds(line, MAX_LINE_BYTES):
             raise ContractError(f"{what} line {line_no} exceeds size limit")
         payload = parse_json_value(line, what=f"{what} line {line_no}")
         if not isinstance(payload, dict):
@@ -107,39 +125,42 @@ def parse_jsonl_objects(text: str, *, what: str) -> list[dict[str, object]]:
 
 
 def parse_csv_rows(text: str, *, what: str) -> list[dict[str, str]]:
-    csv.field_size_limit(MAX_CSV_CELL_BYTES)
+    previous_limit = csv.field_size_limit(MAX_CSV_CELL_BYTES)
     try:
-        reader = csv.reader(io.StringIO(text))
-        header_row = next(reader)
-    except StopIteration as exc:
-        raise ContractError(f"{what} is empty") from exc
-    except csv.Error as exc:
-        raise _csv_contract_error(what, exc) from exc
-    names = [item.strip() for item in header_row]
-    if not names or all(not name for name in names):
-        raise ContractError(f"{what} is missing headers")
-    if len(names) > MAX_CSV_COLUMNS:
-        raise ContractError(f"{what} has too many columns")
-    if len(set(names)) != len(names):
-        raise ContractError(f"{what} has duplicate columns")
-    records: list[dict[str, str]] = []
-    try:
-        for row in reader:
-            if len(records) >= MAX_CSV_ROWS:
-                raise ContractError(f"{what} has too many rows")
-            if len(row) > MAX_CSV_COLUMNS:
-                raise ContractError(f"{what} has too many columns")
-            if len(row) != len(names):
-                raise ContractError(f"{what} row has the wrong number of columns")
-            for cell in row:
-                if len(cell.encode("utf-8")) > MAX_CSV_CELL_BYTES:
-                    raise ContractError(f"{what} cell exceeds size limit")
-            records.append(dict(zip(names, row, strict=True)))
-    except csv.Error as exc:
-        raise _csv_contract_error(what, exc) from exc
-    if not records:
-        raise ContractError(f"{what} contained no rows")
-    return records
+        try:
+            reader = csv.reader(io.StringIO(text))
+            header_row = next(reader)
+        except StopIteration as exc:
+            raise ContractError(f"{what} is empty") from exc
+        except csv.Error as exc:
+            raise _csv_contract_error(what, exc) from exc
+        names = [item.strip() for item in header_row]
+        if not names or all(not name for name in names):
+            raise ContractError(f"{what} is missing headers")
+        if len(names) > MAX_CSV_COLUMNS:
+            raise ContractError(f"{what} has too many columns")
+        if len(set(names)) != len(names):
+            raise ContractError(f"{what} has duplicate columns")
+        records: list[dict[str, str]] = []
+        try:
+            for row in reader:
+                if len(records) >= MAX_CSV_ROWS:
+                    raise ContractError(f"{what} has too many rows")
+                if len(row) > MAX_CSV_COLUMNS:
+                    raise ContractError(f"{what} has too many columns")
+                if len(row) != len(names):
+                    raise ContractError(f"{what} row has the wrong number of columns")
+                for cell in row:
+                    if _utf8_exceeds(cell, MAX_CSV_CELL_BYTES):
+                        raise ContractError(f"{what} cell exceeds size limit")
+                records.append(dict(zip(names, row, strict=True)))
+        except csv.Error as exc:
+            raise _csv_contract_error(what, exc) from exc
+        if not records:
+            raise ContractError(f"{what} contained no rows")
+        return records
+    finally:
+        csv.field_size_limit(previous_limit)
 
 
 def _csv_contract_error(what: str, exc: csv.Error) -> ContractError:
@@ -294,6 +315,8 @@ def write_jsonl_atomic(path: Path, rows: Sequence[CaseResult]) -> None:
             raise ContractError("import output must not be a symlink")
         os.replace(tmp, dest)
         replaced = True
+        with contextlib.suppress(OSError):
+            _fsync_directory(parent)
     except ContractError:
         raise
     except OSError as exc:
@@ -301,9 +324,30 @@ def write_jsonl_atomic(path: Path, rows: Sequence[CaseResult]) -> None:
     finally:
         if fd >= 0:
             os.close(fd)
-        if not replaced and tmp.exists():
-            with contextlib.suppress(OSError):
+        if not replaced:
+            with contextlib.suppress(FileNotFoundError, OSError):
                 tmp.unlink()
+
+
+def mapped_metric(
+    *,
+    name: str,
+    score: float | None = None,
+    threshold: float | None = None,
+    success: bool | None = None,
+    error: str | None = None,
+    what: str = "import",
+) -> MetricResult:
+    try:
+        return MetricResult(
+            name=name,
+            score=score,
+            threshold=threshold,
+            success=success,
+            error=error,
+        )
+    except (ValidationError, ValueError) as exc:
+        raise ContractError(f"{what} failed schema mapping") from exc
 
 
 def mapped_case(
@@ -336,6 +380,17 @@ def mapped_case(
         )
     except (ValidationError, ValueError) as exc:
         raise ContractError(f"{what} failed schema mapping") from exc
+
+
+def _fsync_directory(path: Path) -> None:
+    flags = os.O_RDONLY
+    if hasattr(os, "O_DIRECTORY"):
+        flags |= os.O_DIRECTORY
+    fd = os.open(os.fspath(path), flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _is_symlink(path: Path) -> bool:
