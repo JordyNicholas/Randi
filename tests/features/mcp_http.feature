@@ -53,3 +53,13 @@ Feature: Loopback MCP Streamable HTTP
     Then exactly one HTTP query consumed budget
     And the HTTP budget remaining is 0
     And HTTP traffic contains no holdout leaks
+
+  Scenario: Keep-alive Origin reject does not smuggle a second request
+    Given a loopback MCP HTTP server with budget 1
+    When the HTTP client initializes the MCP session
+    And a keep-alive POST with disallowed Origin smuggles adaptive_query
+    Then the HTTP status is 403
+    And the connection is closed
+    When the HTTP client calls budget_status
+    Then the HTTP budget remaining is 1
+    And HTTP traffic contains no holdout leaks

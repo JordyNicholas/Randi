@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from typing import NamedTuple
 
 from randi.domain.errors import ContractError
@@ -123,16 +123,21 @@ def _run_jobs(
     max_workers: int,
 ) -> list[CaseResult]:
     if max_workers == 1 or len(jobs) <= 1:
-        return [
-            _run_job(
-                job,
-                runner=runner,
-                scorer=scorer,
-                cache=cache,
-                scorer_digest=scorer_digest,
-            )
-            for job in jobs
-        ]
+        try:
+            return [
+                _run_job(
+                    job,
+                    runner=runner,
+                    scorer=scorer,
+                    cache=cache,
+                    scorer_digest=scorer_digest,
+                )
+                for job in jobs
+            ]
+        except ContractError:
+            raise
+        except Exception as exc:
+            raise ContractError("internal error") from exc
     pool = ThreadPoolExecutor(max_workers=max_workers)
     try:
         futures = [
@@ -146,12 +151,18 @@ def _run_jobs(
             )
             for job in jobs
         ]
+        indexed: dict[Future[CaseResult], int] = {
+            future: index for index, future in enumerate(futures)
+        }
+        ordered: dict[int, CaseResult] = {}
         try:
-            return [future.result() for future in futures]
+            for future in as_completed(futures):
+                ordered[indexed[future]] = future.result()
         except BaseException:
-            for future in futures:
-                future.cancel()
+            for pending in futures:
+                pending.cancel()
             raise
+        return [ordered[index] for index in range(len(futures))]
     except ContractError:
         raise
     except Exception as exc:

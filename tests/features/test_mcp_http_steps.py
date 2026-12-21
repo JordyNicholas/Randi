@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
-from tests.adapters.test_mcp_http import http_request, post_json
+from tests.adapters.test_mcp_http import http_request, post_json, raw_exchange
 from tests.mcp_support import (
     initialize_request,
     object_dict,
@@ -45,6 +45,7 @@ class World:
     stderr: str = ""
     consume_outcomes: list[str] = field(default_factory=list[str])
     responses: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    leftover: bytes = b""
 
 
 @pytest.fixture
@@ -232,6 +233,39 @@ def bind_unspecified(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     captured = capsys.readouterr()
     world.stderr = captured.err
     world.blob += captured.out + captured.err
+
+
+@when("a keep-alive POST with disallowed Origin smuggles adaptive_query")
+def smuggle_keepalive(world: World) -> None:
+    smuggled_body = json.dumps(
+        tool_call(99, "adaptive_query", {"visible_score": 0.90})
+    ).encode("utf-8")
+    inner = (
+        f"POST /mcp HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{_port(world)}\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Length: {len(smuggled_body)}\r\n"
+        f"\r\n"
+    ).encode("ascii") + smuggled_body
+    outer = (
+        f"POST /mcp HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{_port(world)}\r\n"
+        f"Origin: https://evil.example\r\n"
+        f"Content-Type: text/plain\r\n"
+        f"Content-Length: {len(inner)}\r\n"
+        f"Connection: keep-alive\r\n"
+        f"\r\n"
+    ).encode("ascii") + inner
+    status, headers, body, leftover = raw_exchange(_port(world), outer)
+    world.leftover = leftover
+    world.blob += json.dumps(tool_call(99, "adaptive_query", {"visible_score": 0.90}))
+    _record(world, status, headers, None, body)
+
+
+@then("the connection is closed")
+def connection_closed(world: World) -> None:
+    assert world.headers.get("Connection") == "close"
+    assert world.leftover == b""
 
 
 @when("eight HTTP clients submit consuming adaptive queries")

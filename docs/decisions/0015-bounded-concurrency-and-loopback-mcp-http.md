@@ -95,7 +95,11 @@ randi mcp [--transport stdio|http] [--host 127.0.0.1] [--port 8765]
 * `--transport stdio` remains the default.
 * HTTP uses stdlib `http.server.ThreadingHTTPServer` (`daemon_threads = True`,
   `allow_reuse_address = True`), socket read timeout 10s, body cap
-  `MAX_MCP_HTTP_BODY_BYTES = 1 MiB`.
+  `MAX_MCP_HTTP_BODY_BYTES = 1 MiB`, and a process-local
+  `BoundedSemaphore(MAX_MCP_HTTP_CONNECTIONS = 64)` so loopback cannot
+  spawn unbounded handler threads (`503` + `Connection: close` when
+  saturated). `McpHttpService.shutdown()` is a no-op for
+  `serve_forever` unless that loop actually started.
 * Protocol: MCP Streamable HTTP (`2026-07-28`) in SEP-3609 **stateless
   synchronous JSON** mode: `POST /mcp` returns JSON; `GET` / `DELETE` return
   `405 Method Not Allowed` with `Allow: POST`; no `Mcp-Session-Id` header and
@@ -126,8 +130,16 @@ randi mcp [--transport stdio|http] [--host 127.0.0.1] [--port 8765]
 | Method other than `POST` (`GET` / `DELETE` / others) | `405 Method Not Allowed` (`Allow: POST`) |
 | `Content-Type` not `application/json` (optional `; charset=utf-8` ignored) | `415 Unsupported Media Type` |
 | Missing `Content-Length`; `Transfer-Encoding: chunked` / unsupported framing | `411 Length Required` |
-| Non-integer / negative `Content-Length` | `400 Bad Request` |
+| Non-integer / negative / non-ASCII `Content-Length` | `400 Bad Request` |
+| Duplicate `Host` or `Origin` (`get_all`) | `403 Forbidden` |
+| Duplicate `Content-Length` or `Transfer-Encoding` | `400 Bad Request` |
 | `Content-Length > MAX_MCP_HTTP_BODY_BYTES` | `413 Payload Too Large` (before reading the body) |
+
+Every status `>= 400` sets `self.close_connection = True` and sends
+`Connection: close` so an unread POST body cannot be parsed as the next
+HTTP/1.1 request on a keep-alive socket (request desynchronization /
+CSRF `Origin` bypass). `LoopbackMcpHttpServer.handle_error` swallows
+exceptions instead of printing Python tracebacks to stderr.
 
 Bodies are parsed with `parse_json_value` (depth cap, reject `NaN` /
 `Infinity`). HTTP error bodies are empty. All responses set
