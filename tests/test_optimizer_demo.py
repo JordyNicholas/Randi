@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import gc
 import json
 import os
 import subprocess
 import sys
+import threading
 import warnings
 from pathlib import Path
 from typing import IO, cast
@@ -585,6 +587,89 @@ def test_mcp_read_line_accepts_crlf_at_one_mib_cap_boundary() -> None:
         assert line == b"z" * (cap - 1)
         assert b"\r" not in line
         assert b"\n" not in line
+    finally:
+        stdin.close()
+        stdout.close()
+
+
+def test_mcp_read_line_rejects_one_mib_plus_one_streamed_over_pipe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = 1024 * 1024
+    assert cap == MAX_MCP_FRAME_BYTES
+    reads = {"n": 0}
+    real_read = os.read
+
+    def counting_read(fd: int, n: int) -> bytes:
+        reads["n"] += 1
+        return real_read(fd, n)
+
+    monkeypatch.setattr("examples.optimizer_demo.mcp_client.os.read", counting_read)
+    sentinel = b"SEALED_HOLDOUT_MCP_STREAM"
+    payload = sentinel + b"x" * (cap + 1 - len(sentinel)) + b"\n"
+    stdin_r, stdin_w = os.pipe()
+    stdout_r, stdout_w = os.pipe()
+    os.close(stdin_r)
+
+    def writer() -> None:
+        view = memoryview(payload)
+        offset = 0
+        chunk = 64 * 1024
+        try:
+            while offset < len(payload):
+                try:
+                    n = os.write(stdout_w, view[offset : offset + chunk])
+                except BrokenPipeError:
+                    return
+                if n == 0:
+                    return
+                offset += n
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(stdout_w)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    stdin = os.fdopen(stdin_w, "wb", buffering=0)
+    stdout = os.fdopen(stdout_r, "rb", buffering=0)
+    proc = cast(subprocess.Popen[bytes], _DummyProc(stdin=stdin, stdout=stdout))
+    client = StdioMcpClient(proc, timeout_seconds=5.0, max_line_bytes=cap)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        try:
+            with pytest.raises(McpClientError, match="frame") as exc_info:
+                _read_one_frame(client)
+            message = str(exc_info.value)
+            assert "SEALED_HOLDOUT_MCP_STREAM" not in message
+            assert "xxxx" not in message
+            assert "Traceback" not in message
+        finally:
+            stdin.close()
+            stdout.close()
+            thread.join(timeout=5)
+            gc.collect()
+        leftover = [
+            warning
+            for warning in caught
+            if issubclass(warning.category, ResourceWarning)
+            and "unclosed file" in str(warning.message)
+        ]
+        assert leftover == []
+    assert not thread.is_alive()
+    assert reads["n"] > 1
+
+
+def test_mcp_read_line_rejects_crlf_past_one_mib_cap_boundary() -> None:
+    cap = 1024 * 1024
+    payload = b"z" * cap + b"\r\n"
+    assert payload[cap : cap + 2] == b"\r\n"
+    client, stdin, stdout = _client_with_prefilled_frame(payload, max_line_bytes=cap)
+    try:
+        with pytest.raises(McpClientError, match="frame") as exc_info:
+            _read_one_frame(client)
+        message = str(exc_info.value)
+        assert "zzzz" not in message
+        assert "Traceback" not in message
     finally:
         stdin.close()
         stdout.close()

@@ -53,6 +53,7 @@ def test_unique_shingle_suite_calls_unique_shingle_digests(
 
     monkeypatch.setattr(bench, "unique_shingle_digests", unique_spy)
     monkeypatch.setattr(bench, "hmac_shingle_digest", hmac_spy, raising=False)
+    monkeypatch.setattr("randi.domain.fingerprints.hmac_shingle_digest", hmac_spy)
     bench._bench_unique_shingles(16, repeats=1)  # type: ignore[reportPrivateUsage]
     assert unique_calls["n"] >= 1
     assert hmac_calls["n"] == 0

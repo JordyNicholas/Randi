@@ -80,6 +80,43 @@ def test_read_text_limited_success_and_utf8_null_and_missing(tmp_path: Path) -> 
         read_text_limited(bad, what="input")
 
 
+_SENTINEL_DIR = "SENTINEL_PRIVATE_DIR_9912"
+_SENTINEL_FILE = "SENTINEL_FILE_9912.jsonl"
+
+
+def test_read_text_limited_oserror_message_is_path_free(tmp_path: Path) -> None:
+    missing = tmp_path / _SENTINEL_DIR / _SENTINEL_FILE
+    with pytest.raises(ContractError, match="cannot read") as exc_info:
+        read_text_limited(missing, what="input")
+    message = str(exc_info.value)
+    assert _SENTINEL_DIR not in message
+    assert _SENTINEL_FILE not in message
+    assert str(missing) not in message
+    assert "Traceback" not in message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file mode bits")
+def test_read_text_limited_permission_error_message_is_path_free(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / _SENTINEL_DIR
+    folder.mkdir()
+    path = folder / _SENTINEL_FILE
+    path.write_text("sealed", encoding="utf-8")
+    path.chmod(0o000)
+    try:
+        with pytest.raises(ContractError, match="cannot read") as exc_info:
+            read_text_limited(path, what="input")
+        message = str(exc_info.value)
+        assert _SENTINEL_DIR not in message
+        assert _SENTINEL_FILE not in message
+        assert str(path) not in message
+        assert "Traceback" not in message
+        assert "sealed" not in message
+    finally:
+        path.chmod(0o644)
+
+
 def test_read_text_limited_rejects_oversize_without_reading_rest(
     tmp_path: Path,
 ) -> None:

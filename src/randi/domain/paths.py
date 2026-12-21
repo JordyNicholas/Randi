@@ -100,7 +100,7 @@ def read_text_limited(
     except OSError as exc:
         if fd >= 0:
             os.close(fd)
-        raise ContractError(f"cannot read {what}: {exc}") from exc
+        raise ContractError(f"cannot read {what}: {type(exc).__name__}") from exc
     if len(data) > max_bytes:
         raise ContractError(f"{what} exceeds size limit")
     if b"\x00" in data:
