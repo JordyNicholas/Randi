@@ -79,13 +79,17 @@ def check_json_nesting_depth(
 def parse_json_value(text: str, *, what: str) -> object:
     check_json_nesting_depth(text, what=what)
     try:
-        return json.loads(text)
+        return json.loads(text, parse_constant=_reject_json_constant)
     except json.JSONDecodeError as exc:
         raise ContractError(f"{what} is malformed JSON") from exc
     except RecursionError as exc:
         raise ContractError(f"{what} is malformed JSON") from exc
     except ValueError as exc:
         raise ContractError(f"{what} is malformed JSON") from exc
+
+
+def _reject_json_constant(_name: str) -> object:
+    raise ValueError("non-standard JSON constant")
 
 
 def parse_jsonl_objects(text: str, *, what: str) -> list[dict[str, object]]:
@@ -107,7 +111,14 @@ def parse_jsonl_objects(text: str, *, what: str) -> list[dict[str, object]]:
 
 
 def parse_csv_rows(text: str, *, what: str) -> list[dict[str, str]]:
-    csv.field_size_limit(MAX_CSV_CELL_BYTES)
+    previous = csv.field_size_limit(MAX_CSV_CELL_BYTES)
+    try:
+        return _parse_csv_rows_body(text, what=what)
+    finally:
+        csv.field_size_limit(previous)
+
+
+def _parse_csv_rows_body(text: str, *, what: str) -> list[dict[str, str]]:
     try:
         reader = csv.reader(io.StringIO(text))
         header_row = next(reader)
@@ -301,8 +312,8 @@ def write_jsonl_atomic(path: Path, rows: Sequence[CaseResult]) -> None:
     finally:
         if fd >= 0:
             os.close(fd)
-        if not replaced and tmp.exists():
-            with contextlib.suppress(OSError):
+        if not replaced:
+            with contextlib.suppress(FileNotFoundError, OSError):
                 tmp.unlink()
 
 
@@ -333,6 +344,22 @@ def mapped_case(
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             metrics=metrics,
+        )
+    except (ValidationError, ValueError) as exc:
+        raise ContractError(f"{what} failed schema mapping") from exc
+
+
+def mapped_metric(
+    *,
+    name: str,
+    score: float | None = None,
+    threshold: float | None = None,
+    success: bool | None = None,
+    what: str = "import",
+) -> MetricResult:
+    try:
+        return MetricResult(
+            name=name, score=score, threshold=threshold, success=success
         )
     except (ValidationError, ValueError) as exc:
         raise ContractError(f"{what} failed schema mapping") from exc

@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Explicit `case_id` is required; optional `--slice-field` feeds
   pre-declared slices.
 
+### Fixed
+
+- Artifact importers reject non-RFC JSON constants (`NaN`/`Infinity`),
+  restore the CSV field-size limit after parse, fail closed on duplicate
+  OpenAI Evals metrics events and conflicting slices, exclude
+  `--slice-field` from Ragas metric ingestion, and print a content-free
+  message for non-`ContractError` CLI failures.
+
 ## [0.3.0] - 2026-12-20
 
 Alpha cut of the MCP adaptive-budget oracle, optimizer consumer demo,

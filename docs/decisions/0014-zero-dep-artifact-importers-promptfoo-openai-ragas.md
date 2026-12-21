@@ -97,17 +97,20 @@ array). Maps `success` / `pass` (boolean) or finite `score >= 0.5`;
 dropped.
 
 **OpenAI Evals.** JSONL event log. Lines with `type` `spec`, `final_report`, or
-`sampling` are skipped. `match` and `metrics` events with the same
-`sample_id` merge into one row. Pass comes from `correct` / `passed` /
-`match` booleans, else finite `accuracy` / `score >= 0.5`. Expected, picked,
-and sampled strings are dropped.
+`sampling` are skipped. One `match` event and one `metrics` event with the
+same `sample_id` merge into one row. A second `match`, a second `metrics`,
+or conflicting `--slice-field` values for the same id fail closed. Pass
+comes from `correct` / `passed` / `match` booleans, else finite `accuracy` /
+`score >= 0.5`. Expected, picked, and sampled strings are dropped.
 
 **Ragas.** JSON (list, or `{scores|dataset|results: [...]}`), JSONL, or
 stdlib `csv`. `--format` is inferred from `.json` / `.jsonl` / `.csv` when
 omitted. Explicit boolean `passed` wins. Otherwise known metric columns
 (`faithfulness`, `answer_relevancy`, …) plus other numeric identifier columns
 must all be `>= --pass-threshold` (default `0.5`, finite, `0.0 <= t <= 1.0`).
-Questions, answers, contexts, and references are dropped.
+`--slice-field` is excluded from metric ingestion so a numeric-looking
+slice tag cannot change `passed`. Questions, answers, contexts, and
+references are dropped.
 
 ### `--slice-field`
 
@@ -129,7 +132,8 @@ fields stay `None`.
 * Reads: `read_text_limited(..., follow_symlinks=False)` (`O_NOFOLLOW`,
   `S_ISREG`, `MAX_INPUT_BYTES` 8 MiB).
 * JSON nesting pre-check `<= 128` (O(n) brace scan, strings ignored), then
-  `json.loads`. `JSONDecodeError`, `RecursionError`, and `ValueError`
+  `json.loads(..., parse_constant=...)` (RFC 8259: reject `NaN` /
+  `Infinity`). `JSONDecodeError`, `RecursionError`, and `ValueError`
   (including Python 3.13 integer-digit limits) → content-free malformed JSON.
 * JSONL: max 100_000 lines, max 1 MiB per line.
 * CSV: stdlib `csv` only; max 100_000 rows, 256 columns, 64 KiB cells;
@@ -154,8 +158,8 @@ fields stay `None`.
 
 ## Validation
 
-* Golden fixtures map Promptfoo, OpenAI Evals JSONL, and Ragas JSON/CSV to
-  `CaseResult` rows that construct `PairedDataset`.
+* Golden fixtures map Promptfoo, OpenAI Evals JSONL, and Ragas JSON/JSONL/CSV
+  to `CaseResult` rows that construct `PairedDataset`.
 * BDD: `tests/features/artifact_importers.feature` (import → gate, including
   `--slice-field` → M1 `SLICE_REGRESSION`) and
   `tests/features/artifact_importers_security.feature` (missing/positional/

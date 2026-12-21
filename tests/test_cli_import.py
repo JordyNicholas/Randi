@@ -93,3 +93,38 @@ def test_case_id_mismatch_is_content_free(
     assert "only-cand" not in captured.err
     assert "Traceback" not in captured.err
     assert not out.exists()
+
+
+def test_non_contract_errors_are_generic_on_stderr(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.adapters.import_support import SECRET_PROMPT
+
+    base, cand = improving_cases(1, prefix="cli")
+    baseline = write_promptfoo(tmp_path / "b.json", base)
+    candidate = write_promptfoo(tmp_path / "c.json", cand)
+    out = tmp_path / "paired.jsonl"
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise ValueError(SECRET_PROMPT)
+
+    monkeypatch.setattr("randi.cli.import_cmd.write_jsonl_atomic", boom)
+    code = main(
+        [
+            "import",
+            "promptfoo",
+            "--baseline",
+            str(baseline),
+            "--candidate",
+            str(candidate),
+            "--out",
+            str(out),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "import failed" in captured.err
+    assert SECRET_PROMPT not in captured.err
+    assert "Traceback" not in captured.err

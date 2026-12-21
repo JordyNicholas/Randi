@@ -12,6 +12,7 @@ from randi.adapters.artifact_import import (
     extract_slices,
     load_artifact_text,
     mapped_case,
+    mapped_metric,
     optional_nonneg_float,
     optional_nonneg_int,
     parse_csv_rows,
@@ -160,7 +161,7 @@ def _map_record(
     threshold: float,
 ) -> CaseResult:
     case_id = require_explicit_case_id(raw.get("case_id"), raw.get("id"))
-    metrics, scores = _metrics(raw, threshold=threshold)
+    metrics, scores = _metrics(raw, threshold=threshold, slice_field=slice_field)
     passed = _passed(raw, scores=scores, threshold=threshold)
     return mapped_case(
         case_id=case_id,
@@ -188,12 +189,15 @@ def _passed(
 
 
 def _metrics(
-    raw: dict[str, object], *, threshold: float
+    raw: dict[str, object], *, threshold: float, slice_field: str | None
 ) -> tuple[tuple[MetricResult, ...], tuple[float, ...]]:
+    skip = set(_OPERATIONAL)
+    if slice_field is not None and slice_field.strip():
+        skip.add(slice_field.strip())
     rows: list[MetricResult] = []
     scores: list[float] = []
     for key, value in raw.items():
-        if key in _OPERATIONAL or not _present(value):
+        if key in skip or not _present(value):
             continue
         if key not in RAGAS_METRICS and not _looks_numeric(value):
             continue
@@ -203,7 +207,7 @@ def _metrics(
         if number is None:
             continue
         rows.append(
-            MetricResult(
+            mapped_metric(
                 name=key,
                 score=number,
                 threshold=threshold,
@@ -225,13 +229,18 @@ def _optional_int(raw: dict[str, object], key: str) -> int | None:
         return None
     value = raw.get(key)
     if isinstance(value, str) and value.strip():
+        stripped = value.strip()
         try:
-            parsed = float(value)
-        except ValueError as exc:
-            raise ContractError(f"{key} must be an integer >= 0") from exc
-        if not parsed.is_integer():
-            raise ContractError(f"{key} must be an integer >= 0")
-        value = int(parsed)
+            value = int(stripped)
+        except ValueError:
+            try:
+                parsed = float(stripped)
+            except ValueError as exc:
+                raise ContractError(f"{key} must be an integer >= 0") from exc
+            else:
+                if not parsed.is_integer():
+                    raise ContractError(f"{key} must be an integer >= 0")
+                value = int(parsed)
     return optional_nonneg_int(value, what=key)
 
 
