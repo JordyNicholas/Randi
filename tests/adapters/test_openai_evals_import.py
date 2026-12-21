@@ -107,6 +107,74 @@ def test_match_and_metrics_merge_is_not_duplicate(tmp_path: Path) -> None:
     assert rows[0].cost_usd == pytest.approx(0.01)
 
 
+def test_duplicate_metrics_events_are_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "dup-metrics.jsonl"
+    path.write_text(
+        json.dumps({"type": "metrics", "sample_id": "a", "data": {"accuracy": 0.9}})
+        + "\n"
+        + json.dumps({"type": "metrics", "sample_id": "a", "data": {"accuracy": 0.1}})
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="duplicate"):
+        OpenAIEvalsImportAdapter(path, variant="baseline").load()
+
+
+def test_conflicting_slices_are_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "conflict.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "match",
+                "sample_id": "a",
+                "lang": "en",
+                "data": {"correct": True},
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "type": "metrics",
+                "sample_id": "a",
+                "lang": "de",
+                "data": {"accuracy": 1.0},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError, match="slices"):
+        OpenAIEvalsImportAdapter(path, variant="baseline", slice_field="lang").load()
+
+
+def test_matching_slices_across_events_are_kept(tmp_path: Path) -> None:
+    path = tmp_path / "same-slices.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "match",
+                "sample_id": "a",
+                "lang": "en",
+                "data": {"correct": True},
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "type": "metrics",
+                "sample_id": "a",
+                "lang": "en",
+                "data": {"accuracy": 1.0},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rows = OpenAIEvalsImportAdapter(path, variant="baseline", slice_field="lang").load()
+    assert rows[0].slices == ("en",)
+    assert rows[0].passed is True
+
+
 def test_secrets_are_stripped(tmp_path: Path) -> None:
     path = write_openai_evals(
         tmp_path / "secret.jsonl",

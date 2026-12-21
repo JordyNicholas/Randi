@@ -13,6 +13,7 @@ from tests.adapters.import_support import (
     KIND_PROMPTFOO,
     KIND_RAGAS_CSV,
     KIND_RAGAS_JSON,
+    KIND_RAGAS_JSONL,
     SECRET_DOCUMENT,
     SECRET_OUTPUT,
     SECRET_PROMPT,
@@ -32,11 +33,18 @@ from randi.adapters.ragas_import import RagasImportAdapter
 from randi.cli import main
 from randi.domain.errors import ContractError
 from randi.domain.evaluator import evaluate
-from randi.domain.models import GateReport, PairedDataset, Policy, ReasonCode
+from randi.domain.models import (
+    CaseResult,
+    GateReport,
+    PairedDataset,
+    Policy,
+    ReasonCode,
+)
 from randi.domain.paths import MAX_INPUT_BYTES
 
 scenarios("artifact_importers.feature")
 scenarios("artifact_importers_security.feature")
+scenarios("artifact_importers_review_notes.feature")
 
 HUGE_INT = "1" * 4301
 FAST = Policy(n_resamples=21, min_cases=30, seed=42)
@@ -55,6 +63,7 @@ class World:
     import_err: str = ""
     load_error: str | None = None
     report: GateReport | None = None
+    loaded: tuple[CaseResult, ...] | None = None
     symlink_target: Path | None = None
     secrets: tuple[str, ...] = field(
         default_factory=lambda: (SECRET_PROMPT, SECRET_DOCUMENT, SECRET_OUTPUT)
@@ -66,15 +75,20 @@ def world(tmp_path: Path) -> World:
     return World(tmp=tmp_path)
 
 
-def _write_pair(
-    world: World, kind: str, baseline: list[ArtifactCase], candidate: list[ArtifactCase]
-) -> None:
-    suffix = {
+def _suffix(kind: str) -> str:
+    return {
         KIND_PROMPTFOO: ".json",
         KIND_OPENAI: ".jsonl",
         KIND_RAGAS_JSON: ".json",
+        KIND_RAGAS_JSONL: ".jsonl",
         KIND_RAGAS_CSV: ".csv",
     }[kind]
+
+
+def _write_pair(
+    world: World, kind: str, baseline: list[ArtifactCase], candidate: list[ArtifactCase]
+) -> None:
+    suffix = _suffix(kind)
     world.kind = kind
     world.baseline = write_kind(kind, world.tmp / f"baseline{suffix}", baseline)
     world.candidate = write_kind(kind, world.tmp / f"candidate{suffix}", candidate)
@@ -103,6 +117,20 @@ def ragas_json_improving(world: World) -> None:
 def ragas_csv_improving(world: World) -> None:
     base, cand = improving_cases(30)
     _write_pair(world, KIND_RAGAS_CSV, base, cand)
+
+
+@given("paired Ragas JSONL artifacts that improve on holdout")
+def ragas_jsonl_improving(world: World) -> None:
+    base, cand = improving_cases(30)
+    _write_pair(world, KIND_RAGAS_JSONL, base, cand)
+
+
+@given("paired Promptfoo artifacts whose slice values disagree")
+def promptfoo_slice_mismatch(world: World) -> None:
+    base = [ArtifactCase(case_id="h-0", passed=False, slice_value="lang:en")]
+    cand = [ArtifactCase(case_id="h-0", passed=True, slice_value="lang:de")]
+    _write_pair(world, KIND_PROMPTFOO, base, cand)
+    world.slice_field = "lang"
 
 
 @given("paired Promptfoo artifacts with an overall gain and a lang:de regression")
@@ -171,6 +199,19 @@ def missing_id(world: World, kind: str) -> None:
             ),
             encoding="utf-8",
         )
+    elif kind == KIND_RAGAS_JSONL:
+        path = path.with_suffix(".jsonl")
+        path.write_text(
+            json.dumps(
+                {
+                    "faithfulness": 0.9,
+                    "user_input": SECRET_PROMPT,
+                    "response": SECRET_OUTPUT,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     else:
         path = path.with_suffix(".csv")
         path.write_text(
@@ -201,12 +242,7 @@ def duplicate_id(world: World, kind: str) -> None:
         ArtifactCase(case_id="same", passed=True),
         ArtifactCase(case_id="same", passed=False),
     ]
-    suffix = {
-        KIND_PROMPTFOO: ".json",
-        KIND_OPENAI: ".jsonl",
-        KIND_RAGAS_JSON: ".json",
-        KIND_RAGAS_CSV: ".csv",
-    }[kind]
+    suffix = _suffix(kind)
     world.single = write_kind(kind, world.tmp / f"dup{suffix}", cases)
 
 
@@ -222,12 +258,7 @@ def traversal(world: World, kind: str) -> None:
 def symlink_in(world: World, kind: str) -> None:
     world.kind = kind
     case = [ArtifactCase(case_id="keep", passed=True, include_secrets=True)]
-    suffix = {
-        KIND_PROMPTFOO: ".json",
-        KIND_OPENAI: ".jsonl",
-        KIND_RAGAS_JSON: ".json",
-        KIND_RAGAS_CSV: ".csv",
-    }[kind]
+    suffix = _suffix(kind)
     real = write_kind(kind, world.tmp / f"real{suffix}", case)
     link = world.tmp / f"link{suffix}"
     link.symlink_to(real)
@@ -295,6 +326,13 @@ def import_ragas_csv(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     _run_import(world, "ragas", capsys, extra=["--split", "holdout", "--format", "csv"])
 
 
+@when("I import them as ragas jsonl with split holdout")
+def import_ragas_jsonl(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    _run_import(
+        world, "ragas", capsys, extra=["--split", "holdout", "--format", "jsonl"]
+    )
+
+
 @when("I import them as promptfoo with slice field lang")
 def import_promptfoo_slice(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     _run_import(
@@ -307,27 +345,16 @@ def import_promptfoo_slice(world: World, capsys: pytest.CaptureFixture[str]) -> 
 
 @when(parsers.parse("I import that single artifact as {kind}"))
 def import_single(world: World, kind: str) -> None:
-    assert world.single is not None
-    world.kind = kind
-    try:
-        if kind == KIND_PROMPTFOO:
-            PromptfooImportAdapter(world.single, variant="baseline").load()
-        elif kind == KIND_OPENAI:
-            OpenAIEvalsImportAdapter(world.single, variant="baseline").load()
-        elif kind == KIND_RAGAS_CSV:
-            RagasImportAdapter(
-                world.single, variant="baseline", artifact_format="csv"
-            ).load()
-        else:
-            RagasImportAdapter(
-                world.single, variant="baseline", artifact_format="json"
-            ).load()
-    except ContractError as exc:
-        world.load_error = str(exc)
-        world.import_code = 2
-        world.import_err = str(exc)
-        return
-    world.import_code = 0
+    _load_single(world, kind, slice_field=None)
+
+
+@when(
+    parsers.parse(
+        "I import that single artifact as {kind} with slice field {slice_field}"
+    )
+)
+def import_single_slice(world: World, kind: str, slice_field: str) -> None:
+    _load_single(world, kind, slice_field=slice_field)
 
 
 @when("I run the promotion gate on the imported JSONL")
@@ -428,6 +455,203 @@ def symlink_unchanged(world: World) -> None:
     assert (
         world.symlink_target.read_text(encoding="utf-8") == "UNCHANGED_OUTPUT_TARGET\n"
     )
+
+
+@then("the single-artifact import succeeds")
+def single_import_ok(world: World) -> None:
+    assert world.import_code == 0, world.import_err
+    assert world.loaded is not None
+    assert world.loaded
+
+
+@then("the imported case does not treat the slice field as a metric")
+def slice_field_not_metric(world: World) -> None:
+    assert world.loaded is not None
+    row = world.loaded[0]
+    names = {metric.name for metric in row.metrics}
+    assert "tier" not in names
+    assert "faithfulness" in names
+    assert row.slices == ("0",)
+    assert row.passed is True
+
+
+@then(parsers.parse("the error does not contain the JSON constant {constant}"))
+def no_json_constant(world: World, constant: str) -> None:
+    blob = (world.import_err or "") + (world.load_error or "")
+    assert constant not in blob
+    for secret in world.secrets:
+        assert secret not in blob
+
+
+@given(parsers.parse("a {kind} artifact containing a literal {constant}"))
+def json_constant_artifact(world: World, kind: str, constant: str) -> None:
+    world.kind = kind
+    payload = (
+        '{"case_id": "keep", "success": true, "passed": true, "score": '
+        + constant
+        + ', "faithfulness": '
+        + constant
+        + ', "prompt": "'
+        + SECRET_PROMPT
+        + '"}'
+    )
+    if kind == KIND_PROMPTFOO:
+        world.single = world.tmp / "const.json"
+        world.single.write_text(
+            '{"results": {"results": [' + payload + "]}}",
+            encoding="utf-8",
+        )
+    elif kind in {KIND_OPENAI, KIND_RAGAS_JSONL}:
+        world.single = world.tmp / "const.jsonl"
+        world.single.write_text(payload + "\n", encoding="utf-8")
+    else:
+        world.single = world.tmp / "const.json"
+        world.single.write_text(payload, encoding="utf-8")
+
+
+@given("a ragas-csv artifact with duplicate column headers")
+def ragas_dup_headers(world: World) -> None:
+    world.kind = KIND_RAGAS_CSV
+    path = world.tmp / "dup.csv"
+    path.write_text("case_id,case_id\na,a\n", encoding="utf-8")
+    world.single = path
+
+
+@given("a ragas-csv artifact with 257 columns")
+def ragas_too_many_cols(world: World) -> None:
+    world.kind = KIND_RAGAS_CSV
+    names = ["case_id"] + [f"c{i}" for i in range(256)]
+    path = world.tmp / "wide.csv"
+    path.write_text(
+        ",".join(names) + "\n" + ",".join(["x"] * 257) + "\n",
+        encoding="utf-8",
+    )
+    world.single = path
+
+
+@given("a ragas-csv artifact with a ragged row")
+def ragas_ragged(world: World) -> None:
+    world.kind = KIND_RAGAS_CSV
+    path = world.tmp / "ragged.csv"
+    path.write_text("case_id,faithfulness,passed\nkeep,0.9\n", encoding="utf-8")
+    world.single = path
+
+
+@given("an openai-evals artifact with a truncated JSONL line")
+def openai_truncated(world: World) -> None:
+    world.kind = KIND_OPENAI
+    path = world.tmp / "trunc.jsonl"
+    path.write_text(
+        '{"type": "match", "sample_id": "a", "data": {"correct":\n',
+        encoding="utf-8",
+    )
+    world.single = path
+
+
+@given("an openai-evals artifact with a non-object JSONL line")
+def openai_non_object(world: World) -> None:
+    world.kind = KIND_OPENAI
+    path = world.tmp / "arr.jsonl"
+    path.write_text("[1, 2, 3]\n", encoding="utf-8")
+    world.single = path
+
+
+@given("a Ragas JSON artifact with a numeric-looking custom slice field")
+def ragas_numeric_slice(world: World) -> None:
+    world.kind = KIND_RAGAS_JSON
+    world.slice_field = "tier"
+    path = world.tmp / "tier.json"
+    path.write_text(
+        json.dumps({"case_id": "keep", "faithfulness": 0.9, "tier": "0"}),
+        encoding="utf-8",
+    )
+    world.single = path
+
+
+@given("an openai-evals artifact with duplicate metrics events")
+def openai_dup_metrics(world: World) -> None:
+    world.kind = KIND_OPENAI
+    path = world.tmp / "dup-metrics.jsonl"
+    path.write_text(
+        json.dumps({"type": "metrics", "sample_id": "a", "data": {"accuracy": 0.9}})
+        + "\n"
+        + json.dumps({"type": "metrics", "sample_id": "a", "data": {"accuracy": 0.1}})
+        + "\n",
+        encoding="utf-8",
+    )
+    world.single = path
+
+
+@given("an openai-evals artifact with conflicting slices")
+def openai_conflict_slices(world: World) -> None:
+    world.kind = KIND_OPENAI
+    path = world.tmp / "conflict.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "match",
+                "sample_id": "a",
+                "lang": "en",
+                "data": {"correct": True},
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "type": "metrics",
+                "sample_id": "a",
+                "lang": "de",
+                "data": {"accuracy": 1.0},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    world.single = path
+
+
+def _load_single(world: World, kind: str, *, slice_field: str | None) -> None:
+    assert world.single is not None
+    world.kind = kind
+    if slice_field is None:
+        slice_field = world.slice_field
+    try:
+        if kind == KIND_PROMPTFOO:
+            rows = PromptfooImportAdapter(
+                world.single, variant="baseline", slice_field=slice_field
+            ).load()
+        elif kind == KIND_OPENAI:
+            rows = OpenAIEvalsImportAdapter(
+                world.single, variant="baseline", slice_field=slice_field
+            ).load()
+        elif kind == KIND_RAGAS_CSV:
+            rows = RagasImportAdapter(
+                world.single,
+                variant="baseline",
+                artifact_format="csv",
+                slice_field=slice_field,
+            ).load()
+        elif kind == KIND_RAGAS_JSONL:
+            rows = RagasImportAdapter(
+                world.single,
+                variant="baseline",
+                artifact_format="jsonl",
+                slice_field=slice_field,
+            ).load()
+        else:
+            rows = RagasImportAdapter(
+                world.single,
+                variant="baseline",
+                artifact_format="json",
+                slice_field=slice_field,
+            ).load()
+    except ContractError as exc:
+        world.load_error = str(exc)
+        world.import_code = 2
+        world.import_err = str(exc)
+        return
+    world.loaded = rows
+    world.import_code = 0
 
 
 def _run_import(

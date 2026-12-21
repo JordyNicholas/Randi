@@ -63,6 +63,74 @@ def test_import_without_subcommand_is_usage_error(
     )
 
 
+def test_non_contract_errors_are_content_free(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.adapters.import_support import SECRET_PROMPT
+
+    from randi.adapters.promptfoo_import import PromptfooImportAdapter
+    from randi.domain.errors import ContractError
+    from randi.domain.models import CaseResult, MetricResult
+
+    baseline = tmp_path / "b.json"
+    candidate = tmp_path / "c.json"
+    baseline.write_text("{}", encoding="utf-8")
+    candidate.write_text("{}", encoding="utf-8")
+    out = tmp_path / "out.jsonl"
+    argv = [
+        "import",
+        "promptfoo",
+        "--baseline",
+        str(baseline),
+        "--candidate",
+        str(candidate),
+        "--out",
+        str(out),
+    ]
+
+    def raise_validation(self: PromptfooImportAdapter) -> tuple[CaseResult, ...]:
+        MetricResult.model_validate({"name": "score", "score": SECRET_PROMPT})
+        raise AssertionError("unreachable")
+
+    def raise_os_error(self: PromptfooImportAdapter) -> tuple[CaseResult, ...]:
+        raise OSError(f"cannot read {SECRET_PROMPT}")
+
+    def raise_value_error(self: PromptfooImportAdapter) -> tuple[CaseResult, ...]:
+        raise ValueError(SECRET_PROMPT)
+
+    def raise_contract(self: PromptfooImportAdapter) -> tuple[CaseResult, ...]:
+        raise ContractError("explicit case_id is required")
+
+    monkeypatch.setattr(PromptfooImportAdapter, "load", raise_validation)
+    code = main(argv)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.err.strip() == "error: invalid import input"
+    assert SECRET_PROMPT not in captured.err
+
+    monkeypatch.setattr(PromptfooImportAdapter, "load", raise_os_error)
+    code = main(argv)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.err.strip() == "error: I/O failure"
+    assert SECRET_PROMPT not in captured.err
+
+    monkeypatch.setattr(PromptfooImportAdapter, "load", raise_value_error)
+    code = main(argv)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.err.strip() == "error: invalid import input"
+    assert SECRET_PROMPT not in captured.err
+
+    monkeypatch.setattr(PromptfooImportAdapter, "load", raise_contract)
+    code = main(argv)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.err.strip() == "error: explicit case_id is required"
+
+
 def test_case_id_mismatch_is_content_free(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

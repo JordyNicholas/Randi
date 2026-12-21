@@ -13,6 +13,7 @@ from tests.adapters.import_support import (
     ArtifactCase,
     write_ragas_csv,
     write_ragas_json,
+    write_ragas_jsonl,
 )
 
 from randi.adapters.ragas_import import RagasImportAdapter
@@ -130,6 +131,68 @@ def test_csv_cell_cap_and_format_inference(tmp_path: Path) -> None:
     )
     rows = RagasImportAdapter(inferred, variant="baseline").load()
     assert rows[0].case_id == "csv-1"
+
+
+def test_jsonl_format_and_suffix_inference(tmp_path: Path) -> None:
+    path = write_ragas_jsonl(
+        tmp_path / "ok.jsonl",
+        [ArtifactCase(case_id="jsonl-1", passed=True, score=0.9)],
+    )
+    explicit = RagasImportAdapter(
+        path, variant="baseline", artifact_format="jsonl"
+    ).load()
+    inferred = RagasImportAdapter(path, variant="baseline").load()
+    assert explicit[0].case_id == "jsonl-1"
+    assert inferred[0].case_id == "jsonl-1"
+    assert explicit[0].passed is True
+
+
+def test_slice_field_is_excluded_from_metrics_and_passed(tmp_path: Path) -> None:
+    path = tmp_path / "tier.json"
+    path.write_text(
+        json.dumps({"case_id": "keep", "faithfulness": 0.9, "tier": "0"}),
+        encoding="utf-8",
+    )
+    ingested = RagasImportAdapter(path, variant="baseline").load()[0]
+    assert "tier" in {metric.name for metric in ingested.metrics}
+    assert ingested.passed is False
+    row = RagasImportAdapter(path, variant="baseline", slice_field="tier").load()[0]
+    names = {metric.name for metric in row.metrics}
+    assert "tier" not in names
+    assert "faithfulness" in names
+    assert row.slices == ("0",)
+    assert row.passed is True
+
+
+def test_optional_int_preserves_integers_above_float53(tmp_path: Path) -> None:
+    huge = 2**53 + 3
+    path = tmp_path / "tokens.json"
+    path.write_text(
+        json.dumps(
+            {
+                "case_id": "keep",
+                "passed": True,
+                "faithfulness": 0.9,
+                "tokens_in": str(huge),
+            }
+        ),
+        encoding="utf-8",
+    )
+    row = RagasImportAdapter(path, variant="baseline").load()[0]
+    assert row.tokens_in == huge
+    floatish = tmp_path / "tokens-float.json"
+    floatish.write_text(
+        json.dumps(
+            {
+                "case_id": "keep",
+                "passed": True,
+                "faithfulness": 0.9,
+                "tokens_out": "4.0",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert RagasImportAdapter(floatish, variant="baseline").load()[0].tokens_out == 4
 
 
 def test_secrets_are_stripped(tmp_path: Path) -> None:

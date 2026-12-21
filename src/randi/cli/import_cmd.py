@@ -111,8 +111,14 @@ def _run_pair(
         candidate = loader(Path(args.candidate), "candidate", split, slice_field)
         rows = pair_variants(baseline, candidate)
         write_jsonl_atomic(Path(args.out), rows)
-    except (ContractError, ValidationError, OSError, ValueError) as exc:
+    except ContractError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError:
+        print("error: I/O failure", file=sys.stderr)
+        return 2
+    except (ValidationError, ValueError):
+        print("error: invalid import input", file=sys.stderr)
         return 2
     return 0
 
