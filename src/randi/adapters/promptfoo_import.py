@@ -11,6 +11,7 @@ from randi.adapters.artifact_import import (
     extract_slices,
     load_artifact_text,
     mapped_case,
+    mapped_metric,
     optional_nonneg_float,
     optional_nonneg_int,
     parse_json_value,
@@ -172,7 +173,9 @@ def _metrics(
         number = optional_nonneg_float(score, what="score")
         if number is not None:
             rows.append(
-                MetricResult(name="score", score=number, success=passed, threshold=None)
+                mapped_metric(
+                    name="score", score=number, success=passed, threshold=None
+                )
             )
     named = raw.get("namedScores", raw.get("named_scores"))
     if isinstance(named, dict):
@@ -184,5 +187,5 @@ def _metrics(
             number = optional_nonneg_float(value, what="named score")
             if number is None:
                 continue
-            rows.append(MetricResult(name=key.strip(), score=number))
+            rows.append(mapped_metric(name=key.strip(), score=number))
     return tuple(rows)

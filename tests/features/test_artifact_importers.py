@@ -13,6 +13,7 @@ from tests.adapters.import_support import (
     KIND_PROMPTFOO,
     KIND_RAGAS_CSV,
     KIND_RAGAS_JSON,
+    KIND_RAGAS_JSONL,
     SECRET_DOCUMENT,
     SECRET_OUTPUT,
     SECRET_PROMPT,
@@ -73,6 +74,7 @@ def _write_pair(
         KIND_PROMPTFOO: ".json",
         KIND_OPENAI: ".jsonl",
         KIND_RAGAS_JSON: ".json",
+        KIND_RAGAS_JSONL: ".jsonl",
         KIND_RAGAS_CSV: ".csv",
     }[kind]
     world.kind = kind
@@ -97,6 +99,12 @@ def openai_improving(world: World) -> None:
 def ragas_json_improving(world: World) -> None:
     base, cand = improving_cases(30)
     _write_pair(world, KIND_RAGAS_JSON, base, cand)
+
+
+@given("paired Ragas JSONL artifacts that improve on holdout")
+def ragas_jsonl_improving(world: World) -> None:
+    base, cand = improving_cases(30)
+    _write_pair(world, KIND_RAGAS_JSONL, base, cand)
 
 
 @given("paired Ragas CSV artifacts that improve on holdout")
@@ -287,6 +295,13 @@ def import_openai(world: World, capsys: pytest.CaptureFixture[str]) -> None:
 def import_ragas_json(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     _run_import(
         world, "ragas", capsys, extra=["--split", "holdout", "--format", "json"]
+    )
+
+
+@when("I import them as ragas jsonl with split holdout")
+def import_ragas_jsonl(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    _run_import(
+        world, "ragas", capsys, extra=["--split", "holdout", "--format", "jsonl"]
     )
 
 

@@ -10,8 +10,11 @@ import pytest
 from tests.helpers import case_result
 
 from randi.adapters.artifact_import import (
+    MAX_CSV_COLUMNS,
     MAX_JSON_DEPTH,
     check_json_nesting_depth,
+    pair_variants,
+    parse_csv_rows,
     parse_json_value,
     parse_jsonl_objects,
     require_artifact_path,
@@ -116,3 +119,52 @@ def test_nan_inf_helpers_reject() -> None:
         optional_nonneg_int(-1, what="tokens_in")
     assert optional_nonneg_float(None, what="latency_ms") is None
     assert optional_nonneg_int(4, what="tokens_in") == 4
+
+
+def test_json_nan_and_infinity_are_rejected() -> None:
+    for text in ("NaN", "Infinity", "-Infinity", '{"x": NaN}', '{"x": Infinity}'):
+        with pytest.raises(ContractError, match="malformed"):
+            parse_json_value(text, what="import")
+
+
+def test_jsonl_non_object_and_truncated_lines_are_rejected() -> None:
+    with pytest.raises(ContractError, match="object"):
+        parse_jsonl_objects("[1]\n", what="import")
+    with pytest.raises(ContractError, match="malformed"):
+        parse_jsonl_objects('{"case_id":\n', what="import")
+
+
+def test_csv_duplicate_headers_column_cap_and_ragged_rows() -> None:
+    with pytest.raises(ContractError, match="duplicate"):
+        parse_csv_rows("a,a\n1,2\n", what="import")
+    too_many = ",".join(f"c{i}" for i in range(MAX_CSV_COLUMNS + 1)) + "\n"
+    too_many += ",".join("0" for _ in range(MAX_CSV_COLUMNS + 1)) + "\n"
+    with pytest.raises(ContractError, match="columns"):
+        parse_csv_rows(too_many, what="import")
+    with pytest.raises(ContractError, match="columns"):
+        parse_csv_rows("a,b\n1\n", what="import")
+
+
+def test_pair_variants_rejects_slice_mismatch() -> None:
+    baseline = (case_result(case_id="a", variant="baseline", slices=("lang:en",)),)
+    candidate = (case_result(case_id="a", variant="candidate", slices=("lang:de",)),)
+    with pytest.raises(ContractError, match="slices"):
+        pair_variants(baseline, candidate)
+
+
+def test_atomic_write_oserror_preserves_target_and_cleans_tmp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = tmp_path / "out.jsonl"
+    dest.write_text("ORIGINAL\n", encoding="utf-8")
+    rows = (case_result(case_id="a", variant="baseline"),)
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("randi.adapters.artifact_import.os.replace", boom)
+    with pytest.raises(ContractError, match="cannot write"):
+        write_jsonl_atomic(dest, rows)
+    assert dest.read_text(encoding="utf-8") == "ORIGINAL\n"
+    leftovers = [path for path in tmp_path.iterdir() if path.name.endswith(".tmp")]
+    assert leftovers == []

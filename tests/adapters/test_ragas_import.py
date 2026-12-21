@@ -13,6 +13,7 @@ from tests.adapters.import_support import (
     ArtifactCase,
     write_ragas_csv,
     write_ragas_json,
+    write_ragas_jsonl,
 )
 
 from randi.adapters.ragas_import import RagasImportAdapter
@@ -112,6 +113,54 @@ def test_positional_and_duplicate_ids(tmp_path: Path) -> None:
     )
     with pytest.raises(ContractError, match="duplicate"):
         RagasImportAdapter(dup, variant="baseline", artifact_format="csv").load()
+
+
+def test_golden_ragas_jsonl_infers_format(tmp_path: Path) -> None:
+    path = write_ragas_jsonl(
+        tmp_path / "rows.jsonl",
+        [ArtifactCase(case_id="jsonl-1", passed=True, slice_value="lang:en")],
+    )
+    rows = RagasImportAdapter(path, variant="baseline", slice_field="lang").load()
+    assert rows[0].case_id == "jsonl-1"
+    assert rows[0].passed is True
+    assert rows[0].slices == ("lang:en",)
+
+
+def test_numeric_slice_field_is_not_a_metric(tmp_path: Path) -> None:
+    path = tmp_path / "tier.json"
+    path.write_text(
+        json.dumps(
+            {
+                "scores": [
+                    {
+                        "case_id": "tier-1",
+                        "faithfulness": 0.9,
+                        "tier": "0",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    polluted = RagasImportAdapter(path, variant="baseline", pass_threshold=0.5).load()
+    assert polluted[0].passed is False
+    rows = RagasImportAdapter(
+        path, variant="baseline", slice_field="tier", pass_threshold=0.5
+    ).load()
+    assert rows[0].passed is True
+    assert rows[0].slices == ("0",)
+    assert {metric.name for metric in rows[0].metrics} == {"faithfulness"}
+
+
+def test_optional_int_prefers_int_over_float_rounding(tmp_path: Path) -> None:
+    huge = "9007199254740993"
+    path = tmp_path / "tokens.csv"
+    path.write_text(
+        f"case_id,faithfulness,tokens_in\nbig,0.9,{huge}\n",
+        encoding="utf-8",
+    )
+    rows = RagasImportAdapter(path, variant="baseline", artifact_format="csv").load()
+    assert rows[0].tokens_in == int(huge)
 
 
 def test_csv_cell_cap_and_format_inference(tmp_path: Path) -> None:

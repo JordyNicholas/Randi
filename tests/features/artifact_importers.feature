@@ -27,6 +27,14 @@ Feature: Zero-dependency artifact importers
     And the imported JSONL is a valid paired dataset
     And the gate decision is APPROVE
 
+  Scenario: Ragas JSONL import feeds the promotion gate
+    Given paired Ragas JSONL artifacts that improve on holdout
+    When I import them as ragas jsonl with split holdout
+    And I run the promotion gate on the imported JSONL
+    Then the import succeeds
+    And the imported JSONL is a valid paired dataset
+    And the gate decision is APPROVE
+
   Scenario: Ragas CSV import feeds the promotion gate
     Given paired Ragas CSV artifacts that improve on holdout
     When I import them as ragas csv with split holdout
