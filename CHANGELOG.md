@@ -5,9 +5,6 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-This file is prepared from `git log` and merged pull requests #1–#12. It
-does not create git tags or GitHub Releases.
-
 ## [Unreleased]
 
 ## [0.3.0] - 2026-12-20
@@ -90,3 +87,6 @@ Initial anti-Goodhart promotion gate core (PRs #1–#3).
 - `ChangeInspector`, HMAC shingle holdout-vault leakage detector,
   `DeepEvalImportAdapter`, and the synthetic structured-extraction demo
   (PR #3).
+
+[Unreleased]: https://github.com/JordyNicholas/Randi/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/JordyNicholas/Randi/releases/tag/v0.3.0

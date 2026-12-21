@@ -256,12 +256,17 @@ def _busy_writes(db: str, max_budget: int, ready_path: str) -> None:
     )
     # Hold an uncommitted WRITE so SIGKILL can land inside a transaction,
     # not only after a completed commit. The first query above is committed
-    # so recovery can assert consumed >= 1.
+    # so recovery can assert consumed == 1 (this +1/-1 must roll back).
+    # remaining after the committed query is max_budget - 1 (>= 1), so
+    # remaining - 1 still satisfies remaining >= 0.
     conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     try:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute("UPDATE budget_state SET consumed = consumed WHERE id = 1")
+        conn.execute(
+            "UPDATE budget_state SET consumed = consumed + 1, "
+            "remaining = remaining - 1 WHERE id = 1"
+        )
         Path(ready_path).write_text("ready", encoding="utf-8")
         while True:
             time.sleep(0.05)
@@ -323,7 +328,7 @@ def test_sigkill_during_active_write_then_reopen_budget_is_consistent(
     ).snapshot()
     assert _integrity_check(db) == "ok"
     assert snap.remaining + snap.consumed == budget
-    assert snap.consumed >= 1
+    assert snap.consumed == 1
     assert snap.remaining == budget - snap.consumed
     assert snap.max_budget == budget
     assert 0 <= snap.remaining <= budget

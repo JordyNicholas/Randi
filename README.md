@@ -138,7 +138,7 @@ uv run python examples/optimizer_demo/run_demo.py --trajectory overfit --tmp /tm
 | Release | What ships |
 |---|---|
 | **v0.1** (M0–M2) | Deterministic pure-Python core, `randi compare`, `ChangeInspector`, `DeepEvalImportAdapter`, synthetic structured-extraction demo (grounding/abstention) and a scripted cheater the gate blocks |
-| **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4 (this tree):** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
+| **v0.2** | **M3:** isolated `AppRunner`, `SqliteCache`, `HoldoutVault` with query counter, `randi run`. **M4:** `DeepEvalRunAdapter`, thin GitHub Action, fork policy, `GitHubReporter` |
 | **v0.3.0** | **M5:** MCP server, aggregates only, Thresholdout/Ladder query budget. **M6 (this tree):** optimizer consumer demo (DSPy/GEPA-style; gate still only judges) |
 
 Details: [docs/roadmap.md](docs/roadmap.md).
