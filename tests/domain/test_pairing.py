@@ -71,6 +71,24 @@ def test_rejects_case_id_in_two_splits() -> None:
         PairedDataset(results=tuple(rows))
 
 
+def test_rejects_slice_mismatch() -> None:
+    rows = [
+        case_result(case_id="a", variant="baseline", slices=("lang:en",)),
+        case_result(case_id="a", variant="candidate", slices=("lang:de",)),
+    ]
+    with pytest.raises(ValidationError, match="slices"):
+        PairedDataset(results=tuple(rows))
+
+
+def test_accepts_matching_slices() -> None:
+    rows = [
+        case_result(case_id="a", variant="baseline", slices=("lang:en",)),
+        case_result(case_id="a", variant="candidate", slices=("lang:en",)),
+    ]
+    dataset = PairedDataset(results=tuple(rows))
+    assert dataset.results[0].slices == ("lang:en",)
+
+
 def test_rejects_is_protected_mismatch() -> None:
     rows = [
         case_result(case_id="a", variant="baseline", is_protected=True),

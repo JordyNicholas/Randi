@@ -88,6 +88,7 @@ class BudgetSnapshot(DomainModel):
     last_released_score: float | None = None
     last_improved: bool | None = None
     threshold_gamma: float | None = None
+    epoch_id: int = Field(default=1, ge=1)
 
     @field_validator("r_best", "last_released_score", "threshold_gamma")
     @classmethod

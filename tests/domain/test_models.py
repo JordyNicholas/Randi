@@ -13,14 +13,17 @@ from randi.domain.models import (
     ChangeOrigin,
     Decision,
     GateReport,
+    GuardrailResult,
     MetricResult,
     Policy,
     ReasonCode,
+    SliceSummary,
     Split,
     SplitSummary,
     TamperCode,
     TamperFinding,
     Variant,
+    VaultEpochRecord,
     WarningCode,
 )
 
@@ -223,10 +226,13 @@ def test_closed_enums_and_literals() -> None:
         ReasonCode.CI_NOT_ABOVE_DELTA_MIN,
         ReasonCode.VISIBLE_OVERLAP,
         ReasonCode.APPROVED,
+        ReasonCode.SLICE_REGRESSION,
+        ReasonCode.SLICE_INSUFFICIENT_N,
     }
     assert set(WarningCode) == {
         WarningCode.GOODHART_DIVERGENCE,
         WarningCode.VISIBLE_OVERLAP,
+        WarningCode.SLICE_INSUFFICIENT_N,
     }
     assert set(get_args(Split)) == {"visible", "holdout", "canary"}
     assert set(get_args(Variant)) == {"baseline", "candidate"}
@@ -258,6 +264,12 @@ def test_policy_conservative_defaults() -> None:
     assert policy.max_infra_error_rate == 0.0
     assert policy.primary_metric is None
     assert policy.protected_path_globs == ()
+    assert policy.guardrail_metrics == ()
+    assert policy.guardrail_alpha == 0.05
+    assert policy.slices == ()
+    assert policy.slice_alpha == 0.05
+    assert policy.min_slice_n == 20
+    assert policy.strict_slices is False
     assert policy.schema_version == 1
 
 
@@ -348,3 +360,117 @@ def test_gate_report_forbids_extra_and_is_frozen() -> None:
         report.decision = "BLOCK"  # type: ignore[misc]
     with pytest.raises(ValidationError):
         GateReport.model_validate({**report.model_dump(), "holdout_outputs": ["x"]})
+    assert report.guardrails == ()
+    assert report.slice_summaries == ()
+
+
+def test_case_result_slices_default_and_reject_duplicates() -> None:
+    row = CaseResult(
+        case_id="c1",
+        split="holdout",
+        variant="baseline",
+        trial=0,
+        passed=True,
+    )
+    assert row.slices == ()
+    tagged = CaseResult(
+        case_id="c1",
+        split="holdout",
+        variant="baseline",
+        trial=0,
+        passed=True,
+        slices=("lang:en", "product/search"),
+    )
+    assert tagged.slices == ("lang:en", "product/search")
+    with pytest.raises(ValidationError, match="duplicate"):
+        CaseResult(
+            case_id="c1",
+            split="holdout",
+            variant="baseline",
+            trial=0,
+            passed=True,
+            slices=("lang:en", "lang:en"),
+        )
+    with pytest.raises(ValidationError):
+        CaseResult(
+            case_id="c1",
+            split="holdout",
+            variant="baseline",
+            trial=0,
+            passed=True,
+            slices=("bad name",),
+        )
+
+
+def test_policy_rejects_duplicate_guardrails_and_low_min_slice_n() -> None:
+    with pytest.raises(ValidationError, match="duplicate"):
+        Policy(guardrail_metrics=("grounding", "grounding"))
+    with pytest.raises(ValidationError, match="duplicate"):
+        Policy(slices=("lang:en", "lang:en"))
+    with pytest.raises(ValidationError):
+        Policy(min_slice_n=9)
+    Policy(min_slice_n=10)
+    Policy(guardrail_metrics=("grounding", "toxicity"), slices=("lang:en",))
+
+
+def test_schema_version_1_payloads_without_new_fields_still_load() -> None:
+    row = CaseResult.model_validate(
+        {
+            "schema_version": 1,
+            "case_id": "c1",
+            "split": "holdout",
+            "variant": "baseline",
+            "trial": 0,
+            "passed": True,
+        }
+    )
+    assert row.slices == ()
+    policy = Policy.model_validate({"schema_version": 1, "alpha": 0.05})
+    assert policy.guardrail_metrics == ()
+    assert policy.min_slice_n == 20
+    assert policy.strict_slices is False
+
+
+def test_guardrail_slice_and_epoch_records_are_aggregates() -> None:
+    guard = GuardrailResult(
+        name="grounding",
+        n_cases=20,
+        delta=-0.1,
+        ci_low=-0.2,
+        ci_high=-0.01,
+        raw_p=0.01,
+        adjusted_p=0.02,
+        status="REGRESSION",
+    )
+    slice_row = SliceSummary(
+        slice_name="lang:en",
+        n_cases=20,
+        pass_rate_baseline=0.8,
+        pass_rate_candidate=0.4,
+        delta=-0.4,
+        ci_low=-0.6,
+        ci_high=-0.2,
+        raw_p=0.001,
+        adjusted_p=0.002,
+        status="REGRESSION",
+    )
+    epoch = VaultEpochRecord(
+        epoch_id=1,
+        created_at_utc="2026-12-21T00:00:00Z",
+        holdout_digest="a" * 64,
+        hmac_key_id="k-ab12",
+        n_cases=12,
+        overlap_count=0,
+    )
+    dumped = json.dumps(
+        {
+            "g": guard.model_dump(mode="json"),
+            "s": slice_row.model_dump(mode="json"),
+            "e": epoch.model_dump(mode="json"),
+        }
+    )
+    assert "case_id" not in dumped
+    assert "output" not in dumped
+    assert epoch.retired_at_utc is None
+    assert epoch.override_reason is None
+    assert epoch.schema_version == 1

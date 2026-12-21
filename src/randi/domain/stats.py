@@ -140,6 +140,22 @@ def exact_mcnemar(b: int, c: int) -> float:
     return 1.0 if pvalue > 1.0 else float(pvalue)
 
 
+def exact_mcnemar_one_sided(b: int, c: int) -> float:
+    """One-sided exact McNemar p-value for candidate regression.
+
+    ``b`` = candidate won and baseline lost; ``c`` = candidate lost and
+    baseline won. Returns ``P(X >= c)`` for ``X ~ Binomial(b + c, 0.5)``.
+    ``n == 0`` (no discordant pairs) yields ``1.0``.
+    """
+    if b < 0 or c < 0:
+        raise ValueError("discordant counts must be >= 0")
+    n = b + c
+    if n == 0:
+        return 1.0
+    numer = sum(math.comb(n, i) for i in range(c, n + 1))
+    return float(numer / (2**n))
+
+
 def pass_at_k(
     success_counts: Sequence[int],
     *,

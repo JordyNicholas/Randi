@@ -56,12 +56,14 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * `CaseResult` has **no** `output` field (zero-leak by construction).
 * Splits `{visible, holdout, canary}` are disjoint by `case_id`; `is_protected` is orthogonal.
 * Pairing is on `case_id` with equal `k >= 1` trials.
-* Percentile paired bootstrap (`n_resamples=9999`, `seed=42`); exact McNemar via `math.comb`; pass^k; `abstention_rate` and `confident_error_rate`.
+* Percentile paired bootstrap (`n_resamples=9999`, `seed=42`); exact McNemar via `math.comb`; pass^k; `abstention_rate` and `confident_error_rate`. Holm–Bonferroni (Holm 1979) over two families: `guardrail_metrics` and pre-declared `slices` ([ADR 0012](decisions/0012-holm-bonferroni-guardrails-and-predeclared-slices.md)).
+* Vault epochs: monotonic `epoch_id`, per-epoch HMAC key, digest-only rotation ledger, isolated SQLite budgets ([ADR 0013](decisions/0013-holdout-vault-epochs-and-auditable-rotation.md)).
 * `ChangeInspector` (`DiffInspector`) matches protected globs and HMAC-SHA256 shingles. Fingerprint FPR was **empirically calibrated on a synthetic corpus** ([ADR 0011](decisions/0011-hmac-shingle-fpr-calibration.md)); that is not a production-corpus guarantee.
 * Trusted execution (M3): scrubbed `SubprocessAppRunner`, digest-keyed `SqliteCache`, `JsonlHoldoutVault` query counter, `json-exact` scorer. `SealedCase` stays inside the trusted orchestrator and is never rendered.
 * M4: `GitHubReporter` (step summary, sticky PR comment, optional Check Run), fail-closed fork policy, optional `DeepEvalRunAdapter` (`--scorer deepeval`).
 * M5: stdio JSON-RPC 2.0 MCP (`randi mcp`) exposes `budget_status`, `adaptive_query`, and `gate_summary` only. Thresholdout and The Ladder live in `domain/`; the SQLite budget ledger is atomic and fail-closed. Responses are aggregates only ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).
 * M6: `examples/optimizer_demo/` is a DSPy/GEPA-style consumer. It is not imported by `src/randi/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
+* v0.4 M1: `GuardrailResult` / `SliceSummary` on `GateReport`; `randi vault rotate` and `randi vault epochs`.
 
 ## Verdicts
 

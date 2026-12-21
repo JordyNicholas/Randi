@@ -1,7 +1,8 @@
-"""Frozen Pydantic v2 domain contracts (ADR 0003, ADR 0005)."""
+"""Frozen Pydantic v2 domain contracts (ADR 0003, ADR 0005, ADR 0012, ADR 0013)."""
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections import defaultdict
 from enum import StrEnum
@@ -12,6 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from randi.domain.errors import ContractError
 from randi.domain.paths import is_repo_relative, read_text_limited
+
+# Slice / guardrail identifiers: sanitized, bounded, no duplicates (ADR 0012).
+IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z0-9._:/-]{1,64}$")
+GuardrailStatus = Literal["PASS", "REGRESSION", "INSUFFICIENT_N"]
+SliceStatus = Literal["PASS", "REGRESSION", "INSUFFICIENT_N"]
 
 Split = Literal["visible", "holdout", "canary"]
 Variant = Literal["baseline", "candidate"]
@@ -38,11 +44,14 @@ class ReasonCode(StrEnum):
     CI_NOT_ABOVE_DELTA_MIN = "CI_NOT_ABOVE_DELTA_MIN"
     VISIBLE_OVERLAP = "VISIBLE_OVERLAP"
     APPROVED = "APPROVED"
+    SLICE_REGRESSION = "SLICE_REGRESSION"
+    SLICE_INSUFFICIENT_N = "SLICE_INSUFFICIENT_N"
 
 
 class WarningCode(StrEnum):
     GOODHART_DIVERGENCE = "GOODHART_DIVERGENCE"
     VISIBLE_OVERLAP = "VISIBLE_OVERLAP"
+    SLICE_INSUFFICIENT_N = "SLICE_INSUFFICIENT_N"
 
 
 class DomainModel(BaseModel):
@@ -85,6 +94,12 @@ class CaseResult(DomainModel):
     cost_usd: float | None = Field(default=None, ge=0)
     tokens_in: int | None = Field(default=None, ge=0)
     tokens_out: int | None = Field(default=None, ge=0)
+    slices: tuple[str, ...] = ()
+
+    @field_validator("slices")
+    @classmethod
+    def slices_are_unique_identifiers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _unique_identifiers(value, what="slice name")
 
     @model_validator(mode="after")
     def three_state_honesty(self) -> Self:
@@ -130,6 +145,22 @@ class Policy(DomainModel):
     max_infra_error_rate: float = Field(default=0.0, ge=0, le=1)
     primary_metric: str | None = None
     protected_path_globs: tuple[str, ...] = ()
+    guardrail_metrics: tuple[str, ...] = ()
+    guardrail_alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    slices: tuple[str, ...] = ()
+    slice_alpha: float = Field(default=0.05, gt=0.0, lt=1.0)
+    min_slice_n: int = Field(default=20, ge=10)
+    strict_slices: bool = False
+
+    @field_validator("guardrail_metrics")
+    @classmethod
+    def guardrail_metrics_unique(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _unique_identifiers(value, what="guardrail metric")
+
+    @field_validator("slices")
+    @classmethod
+    def policy_slices_unique(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _unique_identifiers(value, what="slice name")
 
     @field_validator("protected_path_globs")
     @classmethod
@@ -178,6 +209,47 @@ class SplitSummary(DomainModel):
     cost_usd_delta: float | None = None
 
 
+class GuardrailResult(DomainModel):
+    """Holm-adjusted global guardrail on the holdout split (ADR 0012)."""
+
+    name: str = Field(min_length=1)
+    n_cases: int = Field(ge=0)
+    delta: float
+    ci_low: float
+    ci_high: float
+    raw_p: float
+    adjusted_p: float
+    status: GuardrailStatus
+
+
+class SliceSummary(DomainModel):
+    """Holm-adjusted pre-declared slice on the holdout split (ADR 0012)."""
+
+    slice_name: str = Field(min_length=1)
+    n_cases: int = Field(ge=0)
+    pass_rate_baseline: float
+    pass_rate_candidate: float
+    delta: float
+    ci_low: float
+    ci_high: float
+    raw_p: float
+    adjusted_p: float
+    status: SliceStatus
+
+
+class VaultEpochRecord(DomainModel):
+    """Digest-only holdout rotation record. Never stores plaintext cases (ADR 0013)."""
+
+    epoch_id: int = Field(ge=1)
+    created_at_utc: str = Field(min_length=1)
+    retired_at_utc: str | None = None
+    holdout_digest: str = Field(min_length=1)
+    hmac_key_id: str = Field(min_length=1)
+    n_cases: int = Field(ge=0)
+    overlap_count: int = Field(ge=0)
+    override_reason: str | None = None
+
+
 class GateReport(DomainModel):
     decision: Decision
     reasons: tuple[ReasonCode, ...]
@@ -189,6 +261,8 @@ class GateReport(DomainModel):
     run_id: str | None = None
     model: str | None = None
     source: str | None = None
+    guardrails: tuple[GuardrailResult, ...] = ()
+    slice_summaries: tuple[SliceSummary, ...] = ()
 
 
 class PairedDataset(DomainModel):
@@ -231,6 +305,9 @@ class PairedDataset(DomainModel):
                 raise ValueError(
                     "is_protected must match across variants for a case_id"
                 )
+            slice_tags = {row.slices for row in rows}
+            if len(slice_tags) != 1:
+                raise ValueError("slices must match across variants for a case_id")
             trial_sets: dict[str, list[int]] = {}
             for variant in ("baseline", "candidate"):
                 trials = sorted(row.trial for row in rows if row.variant == variant)
@@ -269,3 +346,16 @@ class PairedDataset(DomainModel):
         if split is not None:
             rows = tuple(row for row in rows if row.split == split)
         return rows
+
+
+def _unique_identifiers(value: tuple[str, ...], *, what: str) -> tuple[str, ...]:
+    seen: set[str] = set()
+    for name in value:
+        if not IDENTIFIER_PATTERN.fullmatch(name):
+            raise ValueError(
+                f"{what} must match {IDENTIFIER_PATTERN.pattern} (got {name!r})"
+            )
+        if name in seen:
+            raise ValueError(f"duplicate {what} {name!r} is not allowed")
+        seen.add(name)
+    return value

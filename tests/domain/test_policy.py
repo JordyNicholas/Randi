@@ -98,3 +98,27 @@ def test_alpha_bounds() -> None:
     with pytest.raises(ValidationError):
         Policy(alpha=1.0)
     Policy(alpha=0.05)
+
+
+def test_guardrail_and_slice_alpha_bounds() -> None:
+    with pytest.raises(ValidationError):
+        Policy(guardrail_alpha=0.0)
+    with pytest.raises(ValidationError):
+        Policy(slice_alpha=1.0)
+    Policy(guardrail_alpha=0.01, slice_alpha=0.01)
+
+
+def test_load_slice_and_guardrail_fields(tmp_path: Path) -> None:
+    path = tmp_path / "gate.toml"
+    path.write_text(
+        'guardrail_metrics = ["grounding", "toxicity"]\n'
+        'slices = ["lang:en", "lang:de"]\n'
+        "min_slice_n = 10\n"
+        "strict_slices = true\n",
+        encoding="utf-8",
+    )
+    policy = Policy.load(path, root=tmp_path)
+    assert policy.guardrail_metrics == ("grounding", "toxicity")
+    assert policy.slices == ("lang:en", "lang:de")
+    assert policy.min_slice_n == 10
+    assert policy.strict_slices is True

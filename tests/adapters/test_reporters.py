@@ -11,6 +11,7 @@ from randi.adapters.markdown import MarkdownReporter, sanitize_external
 from randi.domain.evaluator import evaluate
 from randi.domain.models import (
     GateReport,
+    MetricResult,
     PairedDataset,
     Policy,
     ReasonCode,
@@ -106,6 +107,39 @@ def test_json_reporter_is_deterministic() -> None:
     reporter = JsonReporter()
     assert reporter.render(report) == reporter.render(report)
     json.loads(reporter.render(report))
+
+
+def test_markdown_and_json_render_guardrails_and_slices() -> None:
+    rows = paired_cases(
+        30,
+        baseline_passed=False,
+        candidate_passed=True,
+        slices=("lang:en",),
+        baseline_metrics=(MetricResult(name="grounding", score=1.0),),
+        candidate_metrics=(MetricResult(name="grounding", score=1.0),),
+    )
+    report = evaluate(
+        PairedDataset(results=tuple(rows)),
+        policy=Policy(
+            n_resamples=21,
+            min_cases=30,
+            seed=42,
+            guardrail_metrics=("grounding",),
+            slices=("lang:en",),
+            min_slice_n=20,
+        ),
+    )
+    md = MarkdownReporter().render(report)
+    js = JsonReporter().render(report)
+    assert "## Guardrails" in md
+    assert "## Slices" in md
+    assert "grounding" in md
+    assert "lang:en" in md
+    payload = json.loads(js)
+    assert payload["guardrails"]
+    assert payload["slice_summaries"]
+    assert payload["guardrails"][0]["name"] == "grounding"
+    assert payload["slice_summaries"][0]["slice_name"] == "lang:en"
 
 
 def test_reasons_include_low_sample_size() -> None:

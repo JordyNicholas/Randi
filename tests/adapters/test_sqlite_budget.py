@@ -217,7 +217,7 @@ def test_budget_db_does_not_store_holdout_text(tmp_path: Path) -> None:
     raw = path.read_bytes()
     assert b"UNIQUE_HOLDOUT" not in raw
     assert b"case_id" not in raw
-    assert BUDGET_SCHEMA_VERSION == 2
+    assert BUDGET_SCHEMA_VERSION == 3
 
 
 def test_deleted_budget_row_fails_closed_on_snapshot(tmp_path: Path) -> None:
@@ -352,3 +352,71 @@ def test_as_float_rejects_bool_and_accepts_int() -> None:
             raise sqlite3.Error("already closed")
 
     _rollback(BoomConn())  # type: ignore[arg-type]
+
+
+def test_snapshot_defaults_to_epoch_one(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path / "budget.sqlite", max_budget=4)
+    assert ledger.snapshot().epoch_id == 1
+    assert ledger.consumption_by_epoch() == {1: 0}
+
+
+def test_archive_and_reset_isolates_fresh_epoch(tmp_path: Path) -> None:
+    path = tmp_path / "budget.sqlite"
+    ledger = _ledger(path, max_budget=3)
+    _consume(ledger)
+    assert ledger.snapshot().consumed == 1
+    nxt = ledger.archive_and_reset()
+    assert nxt == 2
+    snap = ledger.snapshot()
+    assert snap.epoch_id == 2
+    assert snap.consumed == 0
+    assert snap.remaining == 3
+    counts = ledger.consumption_by_epoch()
+    assert counts[1] == 1
+    assert counts[2] == 0
+    reopened = SqliteBudgetLedger(
+        path, max_budget=3, mechanism=MechanismKind.THRESHOLDOUT
+    )
+    assert reopened.snapshot().epoch_id == 2
+    assert reopened.consumption_by_epoch()[1] == 1
+
+
+def test_v2_budget_db_migrates_as_epoch_one(tmp_path: Path) -> None:
+    path = tmp_path / "budget.sqlite"
+    with _connect(path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE budget_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                remaining INTEGER NOT NULL,
+                consumed INTEGER NOT NULL,
+                max_budget INTEGER NOT NULL,
+                r_best REAL,
+                mechanism TEXT NOT NULL,
+                last_kind TEXT,
+                last_released_score REAL,
+                last_improved INTEGER,
+                threshold_gamma REAL,
+                schema_version INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO budget_state (
+                id, remaining, consumed, max_budget, r_best, mechanism,
+                last_kind, last_released_score, last_improved, threshold_gamma,
+                schema_version
+            ) VALUES (1, 1, 1, 2, NULL, 'thresholdout', NULL, NULL, NULL, NULL, 2)
+            """
+        )
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+    ledger = SqliteBudgetLedger(
+        path, max_budget=2, mechanism=MechanismKind.THRESHOLDOUT
+    )
+    snap = ledger.snapshot()
+    assert snap.epoch_id == 1
+    assert snap.consumed == 1
+    assert snap.remaining == 1
+    assert snap.schema_version == 1

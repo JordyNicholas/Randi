@@ -7,13 +7,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from randi.domain.errors import ContractError
+from randi.domain.holm import holm_bonferroni
 from randi.domain.models import (
     CaseResult,
     Decision,
     GateReport,
+    GuardrailResult,
+    GuardrailStatus,
     PairedDataset,
     Policy,
     ReasonCode,
+    SliceStatus,
+    SliceSummary,
     Split,
     SplitSummary,
     TamperFinding,
@@ -22,6 +27,7 @@ from randi.domain.models import (
 from randi.domain.stats import (
     abstention_and_confident_error_rates,
     exact_mcnemar,
+    exact_mcnemar_one_sided,
     paired_percentile_bootstrap,
     pass_at_k,
 )
@@ -53,6 +59,7 @@ class _CaseAgg:
     candidate_cost: float | None
     baseline_has_infra: bool
     candidate_has_infra: bool
+    slices: tuple[str, ...]
 
 
 def evaluate(
@@ -112,6 +119,23 @@ def evaluate(
         bump("BLOCK")
         reasons.append(ReasonCode.GUARD_REGRESSION)
 
+    guardrails = _evaluate_guardrails(dataset, aggs, applied)
+    if any(item.status == "REGRESSION" for item in guardrails):
+        bump("BLOCK")
+        if ReasonCode.GUARD_REGRESSION not in reasons:
+            reasons.append(ReasonCode.GUARD_REGRESSION)
+
+    slice_summaries = _evaluate_slices(aggs, applied)
+    if any(item.status == "REGRESSION" for item in slice_summaries):
+        bump("BLOCK")
+        reasons.append(ReasonCode.SLICE_REGRESSION)
+    if any(item.status == "INSUFFICIENT_N" for item in slice_summaries):
+        if applied.strict_slices:
+            bump("INCONCLUSIVE")
+            reasons.append(ReasonCode.SLICE_INSUFFICIENT_N)
+        else:
+            warnings.append(WarningCode.SLICE_INSUFFICIENT_N)
+
     for summary in summaries:
         if summary.split in ("holdout", "canary"):
             for rate in (
@@ -155,6 +179,8 @@ def evaluate(
         run_id=run_id,
         model=model,
         source=source,
+        guardrails=guardrails,
+        slice_summaries=slice_summaries,
     )
 
 
@@ -193,6 +219,7 @@ def _aggregate(dataset: PairedDataset, policy: Policy) -> list[_CaseAgg]:
                 candidate_cost=_mean_optional([row.cost_usd for row in candidate]),
                 baseline_has_infra=any(row.passed is None for row in baseline),
                 candidate_has_infra=any(row.passed is None for row in candidate),
+                slices=rows[0].slices,
             )
         )
     return aggs
@@ -440,6 +467,230 @@ def _guard_regression(
         if boot.ci_high < -policy.margin_noninf:
             return True
     return False
+
+
+def _evaluate_guardrails(
+    dataset: PairedDataset,
+    aggs: Sequence[_CaseAgg],
+    policy: Policy,
+) -> tuple[GuardrailResult, ...]:
+    if not policy.guardrail_metrics:
+        return ()
+    holdout_ids = {agg.case_id for agg in aggs if agg.split == "holdout"}
+    pending: list[tuple[str, int, float, float, float, float, bool]] = []
+    testable: list[tuple[str, float]] = []
+    for name in policy.guardrail_metrics:
+        baseline_vals, candidate_vals = _metric_pairs(dataset, name, holdout_ids)
+        n_cases = len(baseline_vals)
+        if n_cases < 1:
+            pending.append((name, 0, 0.0, 0.0, 0.0, 1.0, False))
+            continue
+        boot = paired_percentile_bootstrap(
+            baseline_vals,
+            candidate_vals,
+            n_resamples=policy.n_resamples,
+            seed=policy.seed,
+            alpha=policy.guardrail_alpha,
+        )
+        wins = sum(
+            1
+            for base, cand in zip(baseline_vals, candidate_vals, strict=True)
+            if cand > base
+        )
+        losses = sum(
+            1
+            for base, cand in zip(baseline_vals, candidate_vals, strict=True)
+            if cand < base
+        )
+        raw_p = exact_mcnemar_one_sided(wins, losses)
+        pending.append(
+            (name, n_cases, boot.delta, boot.ci_low, boot.ci_high, raw_p, True)
+        )
+        testable.append((name, raw_p))
+    adjusted = {
+        item.id: item
+        for item in holm_bonferroni(testable, alpha=policy.guardrail_alpha)
+    }
+    results: list[GuardrailResult] = []
+    for name, n_cases, delta, ci_low, ci_high, raw_p, is_testable in pending:
+        if not is_testable:
+            results.append(
+                GuardrailResult(
+                    name=name,
+                    n_cases=n_cases,
+                    delta=delta,
+                    ci_low=ci_low,
+                    ci_high=ci_high,
+                    raw_p=raw_p,
+                    adjusted_p=1.0,
+                    status="INSUFFICIENT_N",
+                )
+            )
+            continue
+        item = adjusted[name]
+        status: GuardrailStatus = "REGRESSION" if item.rejected else "PASS"
+        results.append(
+            GuardrailResult(
+                name=name,
+                n_cases=n_cases,
+                delta=delta,
+                ci_low=ci_low,
+                ci_high=ci_high,
+                raw_p=item.raw_p,
+                adjusted_p=item.adjusted_p,
+                status=status,
+            )
+        )
+    return tuple(results)
+
+
+def _evaluate_slices(
+    aggs: Sequence[_CaseAgg],
+    policy: Policy,
+) -> tuple[SliceSummary, ...]:
+    if not policy.slices:
+        return ()
+    holdout = [agg for agg in aggs if agg.split == "holdout"]
+    pending: list[tuple[str, int, float, float, float, float, float, float, bool]] = []
+    testable: list[tuple[str, float]] = []
+    for name in policy.slices:
+        subset = [agg for agg in holdout if name in agg.slices]
+        n_cases = len(subset)
+        pass_b = _mean_optional([agg.baseline_pass_rate for agg in subset])
+        pass_c = _mean_optional([agg.candidate_pass_rate for agg in subset])
+        pass_rate_b = 0.0 if pass_b is None else pass_b
+        pass_rate_c = 0.0 if pass_c is None else pass_c
+        sufficient = n_cases >= policy.min_slice_n
+        pairs = [
+            (agg.baseline_pass_rate, agg.candidate_pass_rate)
+            for agg in subset
+            if agg.baseline_pass_rate is not None
+            and agg.candidate_pass_rate is not None
+        ]
+        if not pairs:
+            pending.append(
+                (name, n_cases, pass_rate_b, pass_rate_c, 0.0, 0.0, 0.0, 1.0, False)
+            )
+            continue
+        boot = paired_percentile_bootstrap(
+            [pair[0] for pair in pairs],
+            [pair[1] for pair in pairs],
+            n_resamples=policy.n_resamples,
+            seed=policy.seed,
+            alpha=policy.slice_alpha,
+        )
+        wins = sum(
+            1
+            for agg in subset
+            if agg.candidate_all_passed is True and agg.baseline_all_passed is False
+        )
+        losses = sum(
+            1
+            for agg in subset
+            if agg.candidate_all_passed is False and agg.baseline_all_passed is True
+        )
+        raw_p = exact_mcnemar_one_sided(wins, losses)
+        pending.append(
+            (
+                name,
+                n_cases,
+                pass_rate_b,
+                pass_rate_c,
+                boot.delta,
+                boot.ci_low,
+                boot.ci_high,
+                raw_p,
+                sufficient,
+            )
+        )
+        if sufficient:
+            testable.append((name, raw_p))
+    adjusted = {
+        item.id: item for item in holm_bonferroni(testable, alpha=policy.slice_alpha)
+    }
+    results: list[SliceSummary] = []
+    for (
+        name,
+        n_cases,
+        pass_rate_b,
+        pass_rate_c,
+        delta,
+        ci_low,
+        ci_high,
+        raw_p,
+        sufficient,
+    ) in pending:
+        if not sufficient:
+            results.append(
+                SliceSummary(
+                    slice_name=name,
+                    n_cases=n_cases,
+                    pass_rate_baseline=pass_rate_b,
+                    pass_rate_candidate=pass_rate_c,
+                    delta=delta,
+                    ci_low=ci_low,
+                    ci_high=ci_high,
+                    raw_p=raw_p,
+                    adjusted_p=1.0,
+                    status="INSUFFICIENT_N",
+                )
+            )
+            continue
+        item = adjusted[name]
+        status: SliceStatus = "REGRESSION" if item.rejected else "PASS"
+        results.append(
+            SliceSummary(
+                slice_name=name,
+                n_cases=n_cases,
+                pass_rate_baseline=pass_rate_b,
+                pass_rate_candidate=pass_rate_c,
+                delta=delta,
+                ci_low=ci_low,
+                ci_high=ci_high,
+                raw_p=item.raw_p,
+                adjusted_p=item.adjusted_p,
+                status=status,
+            )
+        )
+    return tuple(results)
+
+
+def _metric_pairs(
+    dataset: PairedDataset,
+    name: str,
+    holdout_ids: set[str],
+) -> tuple[list[float], list[float]]:
+    grouped: dict[str, dict[str, list[float]]] = defaultdict(
+        lambda: {"baseline": [], "candidate": []}
+    )
+    for row in dataset.results:
+        if row.case_id not in holdout_ids:
+            continue
+        score = _named_metric_score(row, name)
+        if score is None:
+            continue
+        grouped[row.case_id][row.variant].append(score)
+    baseline_vals: list[float] = []
+    candidate_vals: list[float] = []
+    for case_id in sorted(grouped):
+        base = grouped[case_id]["baseline"]
+        cand = grouped[case_id]["candidate"]
+        if not base or not cand:
+            continue
+        baseline_vals.append(sum(base) / len(base))
+        candidate_vals.append(sum(cand) / len(cand))
+    return baseline_vals, candidate_vals
+
+
+def _named_metric_score(row: CaseResult, name: str) -> float | None:
+    for metric in row.metrics:
+        if metric.name != name or metric.error is not None:
+            continue
+        if metric.score is not None:
+            return metric.score
+        if metric.success is not None:
+            return 1.0 if metric.success else 0.0
+    return None
 
 
 def _find_summary(

@@ -16,20 +16,24 @@ from randi.domain.adaptive import (
 from randi.domain.errors import ContractError, DomainError, QueryBudgetExceeded
 from randi.domain.evaluator import evaluate
 from randi.domain.fingerprints import VaultFingerprints
+from randi.domain.holm import HolmItem, holm_bonferroni
 from randi.domain.models import (
     CaseResult,
     ChangeOrigin,
     Decision,
     GateReport,
+    GuardrailResult,
     MetricResult,
     PairedDataset,
     Policy,
     ReasonCode,
+    SliceSummary,
     Split,
     SplitSummary,
     TamperCode,
     TamperFinding,
     Variant,
+    VaultEpochRecord,
     WarningCode,
 )
 from randi.domain.scoring import ScoreOutcome
@@ -43,6 +47,8 @@ __all__ = [
     "Decision",
     "DomainError",
     "GateReport",
+    "GuardrailResult",
+    "HolmItem",
     "LadderParams",
     "MechanismKind",
     "MetricResult",
@@ -55,13 +61,16 @@ __all__ = [
     "RngKind",
     "ScoreOutcome",
     "SealedCase",
+    "SliceSummary",
     "Split",
     "SplitSummary",
     "TamperCode",
     "TamperFinding",
     "ThresholdoutParams",
     "Variant",
+    "VaultEpochRecord",
     "VaultFingerprints",
     "WarningCode",
     "evaluate",
+    "holm_bonferroni",
 ]
