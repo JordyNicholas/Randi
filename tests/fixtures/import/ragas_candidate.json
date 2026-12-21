@@ -1,0 +1,25 @@
+{
+  "dataset": [
+    {
+      "case_id": "invoice-1",
+      "passed": true,
+      "faithfulness": 0.95,
+      "answer_relevancy": 0.95,
+      "latency_ms": 11.0,
+      "cost_usd": 0.01,
+      "tokens_in": 11,
+      "tokens_out": 9,
+      "lang": "lang:en"
+    },
+    {
+      "case_id": "invoice-2",
+      "faithfulness": 0.88,
+      "answer_relevancy": 0.88,
+      "latency_ms": 8.0,
+      "cost_usd": 0.02,
+      "tokens_in": 8,
+      "tokens_out": 4,
+      "lang": "lang:en"
+    }
+  ]
+}

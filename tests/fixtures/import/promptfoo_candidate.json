@@ -1,0 +1,30 @@
+{
+  "evalId": "golden-promptfoo",
+  "results": {
+    "version": 3,
+    "results": [
+      {
+        "success": true,
+        "score": 0.95,
+        "latencyMs": 11.0,
+        "cost": 0.01,
+        "tokenUsage": {"prompt": 11, "completion": 9},
+        "testCase": {
+          "vars": {"case_id": "invoice-1", "lang": "lang:en"},
+          "metadata": {}
+        }
+      },
+      {
+        "pass": true,
+        "score": 0.88,
+        "latencyMs": 8.0,
+        "cost": 0.02,
+        "tokenUsage": {"prompt": 8, "completion": 4},
+        "testCase": {
+          "metadata": {"case_id": "invoice-2"},
+          "vars": {"lang": "lang:en"}
+        }
+      }
+    ]
+  }
+}

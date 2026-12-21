@@ -1,0 +1,6 @@
+{"type": "spec", "spec": {"name": "golden-eval"}}
+{"type": "match", "sample_id": "invoice-1", "lang": "lang:en", "data": {"correct": false, "expected": "gold", "picked": "pred"}}
+{"type": "metrics", "sample_id": "invoice-1", "data": {"accuracy": 0.2, "latency_ms": 12.5, "cost_usd": 0.01, "tokens_in": 11, "tokens_out": 7}}
+{"type": "match", "sample_id": "invoice-2", "lang": "lang:en", "data": {"passed": false}}
+{"type": "metrics", "sample_id": "invoice-2", "data": {"accuracy": 0.1, "latency_ms": 9.0, "cost_usd": 0.02, "tokens_in": 8, "tokens_out": 3}}
+{"type": "final_report", "final_report": {"accuracy": 0.15}}

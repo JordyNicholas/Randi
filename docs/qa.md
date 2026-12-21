@@ -33,7 +33,8 @@ live in [performance.md](performance.md).
 | `tests/qa/test_cli_and_packaging.py` | Subprocess `--help` / `--version`, usage errors, wheel/sdist `Version` and `Requires-Dist` |
 
 BDD features under `tests/features/` cover the operator lifecycle, persistent
-MCP budget, and `randi run --max-queries` exhaustion.
+MCP budget, `randi run --max-queries` exhaustion, vault epochs, and zero-dep
+artifact importers (`tests/features/artifact_importers.feature`).
 
 ## Optional mutation testing (`mutmut`)
 

@@ -64,6 +64,7 @@ See [ADR 0003](decisions/0003-pydantic-domain-contracts-and-zero-leak.md) and [A
 * M5: stdio JSON-RPC 2.0 MCP (`randi mcp`) exposes `budget_status`, `adaptive_query`, and `gate_summary` only. Thresholdout and The Ladder live in `domain/`; the SQLite budget ledger is atomic and fail-closed. Responses are aggregates only ([ADR 0009](decisions/0009-mcp-stdio-and-adaptive-holdout-budget.md)).
 * M6: `examples/optimizer_demo/` is a DSPy/GEPA-style consumer. It is not imported by `src/randi/` ([ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 * v0.4 M1: `GuardrailResult` / `SliceSummary` on `GateReport`; `randi vault rotate` and `randi vault epochs`.
+* v0.4 M2: `randi import promptfoo|openai-evals|ragas` zero-dep artifact importers ([ADR 0014](decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
 
 ## Verdicts
 
@@ -81,4 +82,5 @@ CLI exit codes: `0` APPROVE, `10` INCONCLUSIVE, `20` BLOCK, `2` usage/contract/i
 
 * DSPy / GEPA / LangGraph (demo consumer only; [ADR 0010](decisions/0010-optimizer-as-consumer-not-the-gate.md)).
 * DeepEval as a runtime dependency of the core (`DeepEvalImportAdapter` reads JSON only; `DeepEvalRunAdapter` lazy-imports `deepeval` or uses injected metrics).
+* Promptfoo, OpenAI Evals, and Ragas as runtime dependencies (`randi import` reads JSON/JSONL/CSV only).
 * NumPy / SciPy at runtime (dev/test cross-checks only).

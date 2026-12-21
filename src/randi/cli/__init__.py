@@ -30,6 +30,12 @@ from randi.cli.github_exit import (
     configure_github_exit_parser,
     run_github_exit,
 )
+from randi.cli.import_cmd import (
+    IMPORT_DESCRIPTION,
+    IMPORT_HELP,
+    configure_import_parser,
+    run_import,
+)
 from randi.cli.mcp import (
     MCP_DESCRIPTION,
     MCP_HELP,
@@ -110,6 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
         description=VAULT_DESCRIPTION,
     )
     configure_vault_parser(vault)
+    import_parser = subparsers.add_parser(
+        "import",
+        help=IMPORT_HELP,
+        description=IMPORT_DESCRIPTION,
+    )
+    configure_import_parser(import_parser)
     return parser
 
 
@@ -130,5 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_mcp(args)
     if args.command == "vault":
         return run_vault(args)
+    if args.command == "import":
+        return run_import(args)
     parser.print_help()
     return 0

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Zero-dep artifact importers: `randi import promptfoo`,
+  `randi import openai-evals`, and `randi import ragas` map static
+  JSON/JSONL/CSV exports to paired `CaseResult` JSONL without adding
+  runtime dependencies
+  ([ADR 0014](docs/decisions/0014-zero-dep-artifact-importers-promptfoo-openai-ragas.md)).
+  Explicit `case_id` is required; optional `--slice-field` feeds
+  pre-declared slices.
+
 ## [0.3.0] - 2026-12-20
 
 Alpha cut of the MCP adaptive-budget oracle, optimizer consumer demo,

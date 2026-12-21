@@ -13,7 +13,7 @@ from randi.domain.sealed import SealedCase
 
 
 class EvalResultSource(Protocol):
-    """Read already-produced per-case results (JSONL, DeepEval import)."""
+    """Read already-produced per-case results (JSONL or vendor artifacts)."""
 
     def load(self) -> tuple[CaseResult, ...]: ...
 
