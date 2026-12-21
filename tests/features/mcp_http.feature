@@ -63,3 +63,19 @@ Feature: Loopback MCP Streamable HTTP
     When the HTTP client calls budget_status
     Then the HTTP budget remaining is 1
     And HTTP traffic contains no holdout leaks
+
+  Scenario: Duplicate Content-Type is rejected
+    Given a loopback MCP HTTP server with budget 1
+    When the HTTP client posts with duplicate Content-Type application/json and text/plain
+    Then the HTTP status is 400
+    And the connection is closed
+
+  Scenario: Connection limit saturation returns 503 then recovers
+    Given a loopback MCP HTTP server with budget 1 and max connections 2
+    When two HTTP connections are held open
+    And the HTTP client initializes the MCP session
+    Then the HTTP status is 503
+    And the connection is closed
+    When the held HTTP connections are released
+    And the HTTP client initializes the MCP session
+    Then the HTTP status is 200
