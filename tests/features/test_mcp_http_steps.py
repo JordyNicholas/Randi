@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -10,7 +11,12 @@ from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
-from tests.adapters.test_mcp_http import http_request, post_json, raw_exchange
+from tests.adapters.test_mcp_http import (
+    http_request,
+    post_json,
+    raw_exchange,
+    wait_connection_slots,
+)
 from tests.mcp_support import (
     initialize_request,
     object_dict,
@@ -46,6 +52,7 @@ class World:
     consume_outcomes: list[str] = field(default_factory=list[str])
     responses: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     leftover: bytes = b""
+    held_sockets: list[socket.socket] = field(default_factory=list[socket.socket])
 
 
 @pytest.fixture
@@ -56,6 +63,9 @@ def world(tmp_path: Path) -> World:
 @pytest.fixture(autouse=True)
 def _stop_http(world: World) -> Iterator[None]:
     yield
+    for sock in world.held_sockets:
+        sock.close()
+    world.held_sockets.clear()
     if world.service is not None:
         world.service.shutdown()
 
@@ -94,6 +104,22 @@ def http_server_origin(world: World, budget: int, origin: str) -> None:
         host="127.0.0.1",
         port=0,
         allowed_origins=(origin,),
+    )
+    world.service.start_background()
+
+
+@given(
+    parsers.parse(
+        "a loopback MCP HTTP server with budget {budget:d} "
+        "and max connections {limit:d}"
+    )
+)
+def http_server_limited(world: World, budget: int, limit: int) -> None:
+    world.service = McpHttpService(
+        _mcp(world, budget=budget),
+        host="127.0.0.1",
+        port=0,
+        max_connections=limit,
     )
     world.service.start_background()
 
@@ -233,6 +259,43 @@ def bind_unspecified(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     captured = capsys.readouterr()
     world.stderr = captured.err
     world.blob += captured.out + captured.err
+
+
+@when(
+    "the HTTP client posts with duplicate Content-Type application/json and text/plain"
+)
+def duplicate_content_type(world: World) -> None:
+    body = json.dumps(initialize_request()).encode("utf-8")
+    request = (
+        f"POST /mcp HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{_port(world)}\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Type: text/plain\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        f"\r\n"
+    ).encode("ascii") + body
+    status, headers, raw, leftover = raw_exchange(_port(world), request)
+    world.leftover = leftover
+    _record(world, status, headers, None, raw)
+
+
+@when("two HTTP connections are held open")
+def hold_two_connections(world: World) -> None:
+    assert world.service is not None
+    for _ in range(2):
+        sock = socket.create_connection(("127.0.0.1", _port(world)), timeout=5)
+        sock.sendall(b"POST /mcp HTTP/1.1\r\n")
+        world.held_sockets.append(sock)
+    wait_connection_slots(world.service, available=0)
+
+
+@when("the held HTTP connections are released")
+def release_held_connections(world: World) -> None:
+    assert world.service is not None
+    for sock in world.held_sockets:
+        sock.close()
+    world.held_sockets.clear()
+    wait_connection_slots(world.service, available=world.service.max_connections)
 
 
 @when("a keep-alive POST with disallowed Origin smuggles adaptive_query")

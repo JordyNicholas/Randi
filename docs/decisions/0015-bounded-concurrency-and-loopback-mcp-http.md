@@ -98,8 +98,9 @@ randi mcp [--transport stdio|http] [--host 127.0.0.1] [--port 8765]
   `MAX_MCP_HTTP_BODY_BYTES = 1 MiB`, and a process-local
   `BoundedSemaphore(MAX_MCP_HTTP_CONNECTIONS = 64)` so loopback cannot
   spawn unbounded handler threads (`503` + `Connection: close` when
-  saturated). `McpHttpService.shutdown()` is a no-op for
-  `serve_forever` unless that loop actually started.
+  saturated). `McpHttpService` guards `serve_forever()` / `shutdown()`
+  with a lock plus `_shutdown_requested` / `_serving` so a shutdown
+  before or during `serve_forever()` neither deadlocks nor is lost.
 * Protocol: MCP Streamable HTTP (`2026-07-28`) in SEP-3609 **stateless
   synchronous JSON** mode: `POST /mcp` returns JSON; `GET` / `DELETE` return
   `405 Method Not Allowed` with `Allow: POST`; no `Mcp-Session-Id` header and
@@ -128,7 +129,8 @@ randi mcp [--transport stdio|http] [--host 127.0.0.1] [--port 8765]
 | `Origin` absent: allowed (local non-browser MCP clients). `Origin` present: exact match in `--allowed-origin` | `403 Forbidden` |
 | Path other than `/mcp` | `404 Not Found` |
 | Method other than `POST` (`GET` / `DELETE` / others) | `405 Method Not Allowed` (`Allow: POST`) |
-| `Content-Type` not `application/json` (optional `; charset=utf-8` ignored) | `415 Unsupported Media Type` |
+| `Content-Type` missing or not `application/json` (optional `; charset=utf-8` ignored) | `415 Unsupported Media Type` |
+| Duplicate `Content-Type` (`get_all`) | `400 Bad Request` |
 | Missing `Content-Length`; `Transfer-Encoding: chunked` / unsupported framing | `411 Length Required` |
 | Non-integer / negative / non-ASCII `Content-Length` | `400 Bad Request` |
 | Duplicate `Host` or `Origin` (`get_all`) | `403 Forbidden` |
@@ -138,8 +140,12 @@ randi mcp [--transport stdio|http] [--host 127.0.0.1] [--port 8765]
 Every status `>= 400` sets `self.close_connection = True` and sends
 `Connection: close` so an unread POST body cannot be parsed as the next
 HTTP/1.1 request on a keep-alive socket (request desynchronization /
-CSRF `Origin` bypass). `LoopbackMcpHttpServer.handle_error` swallows
-exceptions instead of printing Python tracebacks to stderr.
+CSRF `Origin` bypass). If `parse_request()` leaves
+`request_version == "HTTP/0.9"`, `_send_empty()` upgrades it to
+`HTTP/1.1` before the status line so malformed request lines and
+unsupported versions still get a content-free `400` / `505`.
+`LoopbackMcpHttpServer.handle_error` swallows exceptions instead of
+printing Python tracebacks to stderr.
 
 Bodies are parsed with `parse_json_value` (depth cap, reject `NaN` /
 `Infinity`). HTTP error bodies are empty. All responses set

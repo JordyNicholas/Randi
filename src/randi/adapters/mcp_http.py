@@ -129,6 +129,7 @@ class LoopbackMcpHttpServer(ThreadingHTTPServer):
     mcp: McpStdioServer
     allowed_origins: frozenset[str]
     bound_host: str
+    max_connections: int
 
     def __init__(
         self,
@@ -137,13 +138,15 @@ class LoopbackMcpHttpServer(ThreadingHTTPServer):
         mcp: McpStdioServer,
         allowed_origins: frozenset[str],
         bound_host: str,
+        max_connections: int = MAX_MCP_HTTP_CONNECTIONS,
     ) -> None:
         if bound_host == "::1":
             self.address_family = socket.AF_INET6
         self.mcp = mcp
         self.allowed_origins = allowed_origins
         self.bound_host = bound_host
-        self._connection_slots = threading.BoundedSemaphore(MAX_MCP_HTTP_CONNECTIONS)
+        self.max_connections = max_connections
+        self._connection_slots = threading.BoundedSemaphore(max_connections)
         super().__init__(server_address, McpHttpHandler)
 
     def get_request(self) -> tuple[socket.socket, tuple[object, ...]]:
@@ -189,6 +192,10 @@ class LoopbackMcpHttpServer(ThreadingHTTPServer):
     @property
     def bound_port(self) -> int:
         return int(self.server_address[1])
+
+    @property
+    def available_connections(self) -> int:
+        return self._connection_slots._value
 
 
 class McpHttpHandler(BaseHTTPRequestHandler):
@@ -284,7 +291,12 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         return True
 
     def _handle_post(self) -> None:
-        if not content_type_is_json(self.headers.get("Content-Type")):
+        types = header_values(self.headers, "Content-Type")
+        # Duplicate Content-Type is 400 (malformed). Missing or non-JSON is 415.
+        if len(types) > 1:
+            self._send_empty(400)
+            return
+        if len(types) != 1 or not content_type_is_json(types[0]):
             self._send_empty(415)
             return
         encodings = header_values(self.headers, "Transfer-Encoding")
@@ -338,6 +350,10 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         self._send_json(reply)
 
     def _send_empty(self, code: int, extra: dict[str, str] | None = None) -> None:
+        # parse_request() leaves request_version HTTP/0.9 on some early
+        # errors; send_response_only then suppresses the status line.
+        if getattr(self, "request_version", "HTTP/1.1") == "HTTP/0.9":
+            self.request_version = "HTTP/1.1"
         if code >= 400:
             self.close_connection = True
         self.send_response_only(code)
@@ -350,6 +366,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
         self.send_header("Content-Length", "0")
         self.end_headers()
+        self.wfile.flush()
 
     def _send_json(self, payload: dict[str, object]) -> None:
         body = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode(
@@ -378,6 +395,7 @@ class McpHttpService:
         host: str = "127.0.0.1",
         port: int = 8765,
         allowed_origins: Sequence[str] = (),
+        max_connections: int = MAX_MCP_HTTP_CONNECTIONS,
     ) -> None:
         bound_host = validate_bind_host(host)
         bound_port = validate_port(port)
@@ -387,14 +405,21 @@ class McpHttpService:
             mcp=mcp,
             allowed_origins=origins,
             bound_host=bound_host,
+            max_connections=max_connections,
         )
         self.host = bound_host
         self.port = self._httpd.bound_port
+        self.max_connections = max_connections
         self._thread: threading.Thread | None = None
+        self._lifecycle = threading.Lock()
+        self._shutdown_requested = False
         self._serving = threading.Event()
 
     def serve_forever(self) -> None:
-        self._serving.set()
+        with self._lifecycle:
+            if self._shutdown_requested:
+                return
+            self._serving.set()
         try:
             self._httpd.serve_forever()
         finally:
@@ -409,13 +434,20 @@ class McpHttpService:
             raise ContractError("http server failed to start")
 
     def shutdown(self) -> None:
-        if self._serving.is_set():
+        with self._lifecycle:
+            self._shutdown_requested = True
+            serving = self._serving.is_set()
+        if serving:
             self._httpd.shutdown()
         self._httpd.server_close()
         if self._thread is not None:
             self._thread.join(timeout=5.0)
             self._thread = None
         self._serving.clear()
+
+    @property
+    def available_connections(self) -> int:
+        return self._httpd.available_connections
 
     def __enter__(self) -> McpHttpService:
         self.start_background()

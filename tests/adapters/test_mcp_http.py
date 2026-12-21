@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import socket
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -592,6 +595,181 @@ def test_shutdown_before_serve_does_not_deadlock(tmp_path: Path) -> None:
     mcp = _server(tmp_path)
     service = McpHttpService(mcp, host="127.0.0.1", port=0)
     service.shutdown()
+    service.serve_forever()
+
+
+def wait_connection_slots(
+    service: McpHttpService, *, available: int, timeout: float = 2.0
+) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if service.available_connections == available:
+            return
+        time.sleep(0.01)
+    remaining = service.available_connections
+    raise AssertionError(f"expected {available} free connection slots, got {remaining}")
+
+
+def assert_connection_slots_full(service: McpHttpService) -> None:
+    assert service.available_connections == service.max_connections
+
+
+def test_duplicate_content_type_is_rejected(tmp_path: Path) -> None:
+    mcp = _server(tmp_path)
+    with McpHttpService(mcp, host="127.0.0.1", port=0) as service:
+        host = f"127.0.0.1:{service.port}"
+        status, headers, body = _post_header_list(
+            service.port,
+            [
+                ("Host", host),
+                ("Content-Type", "application/json"),
+                ("Content-Type", "text/plain"),
+            ],
+            body=json.dumps(initialize_request()).encode("utf-8"),
+        )
+        assert status == 400
+        assert headers.get("Connection") == "close"
+        assert body == b""
+
+
+def _recv_until_close(port: int, request: bytes) -> bytes:
+    sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+    try:
+        sock.sendall(request)
+        sock.shutdown(socket.SHUT_WR)
+        chunks = bytearray()
+        while True:
+            try:
+                chunk = sock.recv(4096)
+            except TimeoutError:
+                break
+            if not chunk:
+                break
+            chunks.extend(chunk)
+        return bytes(chunks)
+    finally:
+        sock.close()
+
+
+def test_invalid_http_version_and_malformed_request_line_return_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mcp = _server(tmp_path)
+    with McpHttpService(mcp, host="127.0.0.1", port=0) as service:
+        version = (
+            f"POST /mcp HTTP/9.9\r\nHost: 127.0.0.1:{service.port}\r\n\r\n"
+        ).encode("ascii")
+        version_raw = _recv_until_close(service.port, version)
+        assert version_raw.startswith(b"HTTP/1.1 ")
+        version_status, version_headers, version_body, version_left = raw_exchange(
+            service.port, version
+        )
+        assert version_status in {400, 505}
+        assert version_headers.get("Connection") == "close"
+        assert version_body == b""
+        assert version_left == b""
+        malformed = (
+            f"THIS IS NOT A REQUEST LINE\r\nHost: 127.0.0.1:{service.port}\r\n\r\n"
+        ).encode("ascii")
+        malformed_raw = _recv_until_close(service.port, malformed)
+        assert malformed_raw.startswith(b"HTTP/1.1 ")
+        bad_status, bad_headers, bad_body, bad_leftover = raw_exchange(
+            service.port, malformed
+        )
+        assert bad_status in {400, 505}
+        assert bad_headers.get("Connection") == "close"
+        assert bad_body == b""
+        assert bad_leftover == b""
+        captured = capsys.readouterr()
+        assert "Traceback" not in captured.err
+
+
+def test_connection_limit_returns_503_then_recovers(tmp_path: Path) -> None:
+    mcp = _server(tmp_path)
+    holders: list[socket.socket] = []
+    with McpHttpService(mcp, host="127.0.0.1", port=0, max_connections=2) as service:
+        try:
+            for _ in range(2):
+                sock = socket.create_connection(("127.0.0.1", service.port), timeout=5)
+                sock.sendall(b"POST /mcp HTTP/1.1\r\n")
+                holders.append(sock)
+            wait_connection_slots(service, available=0)
+            status, headers, raw = http_request(
+                service.port,
+                method="POST",
+                body=json.dumps(initialize_request()).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            assert status == 503
+            assert headers.get("Connection") == "close"
+            assert raw == b""
+        finally:
+            for sock in holders:
+                sock.close()
+        wait_connection_slots(service, available=2)
+        ok, _, payload = post_json(
+            service.port,
+            initialize_request(),
+            extra_headers={"Connection": "close"},
+        )
+        assert ok == 200
+        assert payload is not None
+        wait_connection_slots(service, available=2)
+        assert_connection_slots_full(service)
+
+
+def test_connection_slot_released_when_thread_start_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mcp = _server(tmp_path)
+    with McpHttpService(mcp, host="127.0.0.1", port=0, max_connections=2) as service:
+
+        def fail_start(self: threading.Thread) -> None:
+            raise RuntimeError("thread start failed")
+
+        monkeypatch.setattr(threading.Thread, "start", fail_start)
+        sock = socket.create_connection(("127.0.0.1", service.port), timeout=5)
+        try:
+            sock.sendall(
+                (
+                    f"POST /mcp HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{service.port}\r\n"
+                    f"Content-Type: application/json\r\n"
+                    f"Content-Length: 2\r\n"
+                    f"\r\n"
+                    "{}"
+                ).encode("ascii")
+            )
+            sock.settimeout(1.0)
+            with contextlib.suppress(TimeoutError, OSError):
+                sock.recv(64)
+        finally:
+            sock.close()
+        wait_connection_slots(service, available=2)
+        monkeypatch.undo()
+        assert_connection_slots_full(service)
+        status, _, body = post_json(
+            service.port,
+            initialize_request(),
+            extra_headers={"Connection": "close"},
+        )
+        assert status == 200
+        assert body is not None
+        wait_connection_slots(service, available=2)
+        assert_connection_slots_full(service)
+
+
+def test_concurrent_shutdown_versus_serve_forever_does_not_hang(
+    tmp_path: Path,
+) -> None:
+    mcp = _server(tmp_path)
+    for _ in range(40):
+        service = McpHttpService(mcp, host="127.0.0.1", port=0)
+        worker = threading.Thread(target=service.serve_forever, daemon=True)
+        worker.start()
+        service.shutdown()
+        worker.join(timeout=5.0)
+        assert not worker.is_alive()
 
 
 @pytest.mark.skipif(

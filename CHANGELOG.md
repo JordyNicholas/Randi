@@ -31,9 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at 1 MiB (`413`), and never emits `Mcp-Session-Id` or holdout content.
 - HTTP/1.1 error responses set `Connection: close` so unread bodies
   cannot be parsed as a smuggled next request; duplicate `Host` /
-  `Origin` / `Content-Length` / `Transfer-Encoding` headers are
-  rejected; non-ASCII `Content-Length` is `400` without a stderr
-  traceback.
+  `Origin` / `Content-Length` / `Transfer-Encoding` / `Content-Type`
+  headers are rejected (duplicate `Content-Type` is `400`; missing or
+  non-JSON `Content-Type` is `415`); non-ASCII `Content-Length` is
+  `400` without a stderr traceback. Malformed request lines and
+  unsupported HTTP versions receive a content-free `400` / `505`.
 - SQLite connections set `PRAGMA journal_mode=WAL` and
   `PRAGMA busy_timeout=5000` so concurrent workers and HTTP requests
   cannot corrupt the budget ledger or result cache.
