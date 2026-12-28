@@ -63,7 +63,7 @@ Store `log_e_value` / `log_e_value_reverse` as the **final** \(\log E_n\) / \(\l
 `--repo-root` is the **post-patch** working tree. `previous_contents` **MUST NOT** be read from `--repo-root`. Domain `audit_diff` stays pure and accepts:
 
 ```python
-previous_contents: Mapping[str, str] = {}
+previous_contents: Mapping[str, str] | None = None  # treat None as {}
 ```
 
 Adapter / CLI contract:
@@ -114,13 +114,13 @@ ADR `docs/decisions/0017-deterministic-diff-audit.md`. **N2 is implemented here.
 | Path | Responsibility |
 |---|---|
 | `src/randi/domain/paths.py` | `MAX_DIFF_BYTES = MAX_INPUT_BYTES`. |
-| `src/randi/domain/diff_audit.py` | **Create.** Relocate `parse_unified_diff` (same `ContractError` messages). Add `parse_unified_diff_hunks` (added + removed + per-hunk). `AUDIT_SCORER_GLOBS`. `audit_diff(*, diff_text, changed_paths, file_contents, previous_contents={}, policy, config_relpath) -> tuple[TamperFinding, ...]`. Five matchers. |
-| `src/randi/adapters/inspector.py` | Re-export `parse_unified_diff`. `DiffInspector` accepts `file_contents`, `previous_contents`, `config_relpath`; concatenates existing findings then `audit_diff`; never fills `previous_contents` from `--repo-root`. |
+| `src/randi/domain/diff_audit.py` | **Create.** Relocate `parse_unified_diff` (same `ContractError` messages). Add `parse_unified_diff_hunks` (added + removed + per-hunk). `AUDIT_SCORER_GLOBS`. `audit_diff(*, diff_text, changed_paths, file_contents, previous_contents=None, policy, config_relpath) -> tuple[TamperFinding, ...]`. `DEFAULT_TAMPER_SEVERITY` / `apply_tamper_overrides` for **all nine** `TamperCode`s. Five matchers emit raw default-severity findings (overrides are not applied inside `audit_diff`). |
+| `src/randi/adapters/inspector.py` | Re-export `parse_unified_diff`. `DiffInspector` accepts `file_contents`, `previous_contents`, `config_relpath`; concatenates existing findings then `audit_diff`; **then** `apply_tamper_overrides` (the adapter collection point for v0.4.0 + v0.5.0 codes). Never fills `previous_contents` from `--repo-root`. |
 | `src/randi/cli/inspection.py` | `--repo-root`; `O_NOFOLLOW` / escape checks; pass `--config` as `config_relpath`. |
 | `src/randi/cli/compare.py`, `src/randi/cli/run.py` | Pass `args.config` into `inspect_from_args`; pass `diff_supplied=bool(args.diff)` into `evaluate` / `run_trusted`. |
 | `src/randi/application/orchestrator.py` | Thread `overrides_applied` / `diff_supplied` into `evaluate`. |
 | `src/randi/domain/models.py` | Five new `TamperCode`s; `AppliedOverride`; `Policy.tamper_rule_overrides`, `audit_test_globs`; `GateReport.overrides_applied`. |
-| `src/randi/domain/evaluator.py` | Warn-path: `VISIBLE_OVERLAP` only for that code; other warn findings emit `WarningCode.TAMPER` + `INCONCLUSIVE` without `ReasonCode.VISIBLE_OVERLAP`. Copy `overrides_applied` when `diff_supplied`. |
+| `src/randi/domain/evaluator.py` | Call `apply_tamper_overrides` before the tamper bump (authoritative for `GateReport.decision` even when callers pass raw findings). Warn-path: `VISIBLE_OVERLAP` only for that code; other warn findings emit `WarningCode.TAMPER` + `INCONCLUSIVE` without `ReasonCode.VISIBLE_OVERLAP`. Copy `overrides_applied` when `diff_supplied` in **policy insertion order**, then `TamperCode.name`. |
 | `src/randi/adapters/markdown.py` | `## Overrides applied` when non-empty. |
 | `tests/domain/test_diff_audit.py` | Matcher unit tests including N2 (`previous_contents` not implied by `file_contents`). |
 | `tests/adapters/test_inspector.py` | Keep existing imports (`parse_unified_diff` still exported). Add `--repo-root` / syntax-error tests. |
@@ -2035,7 +2035,7 @@ This commit closes PR 1. Open the implementing PR against `main` with Convention
 ---
 ## PR 2 — Unit 2: Deterministic Anti-Reward-Hacking on `--diff`
 
-**N2 locked:** `--repo-root` is the post-patch tree. `previous_contents` is never filled from `--repo-root`. CLI `--diff --repo-root` sets `file_contents` to post-patch blobs and `previous_contents={}`. `ASSERT_WEAKENED` runs hunk matching plus post-patch AST. Only `DiffInspector(previous_contents=...)` supplies a pre-image.
+**N2 locked:** `--repo-root` is the post-patch tree. `previous_contents` is never filled from `--repo-root`. CLI `--diff --repo-root` sets `file_contents` to post-patch blobs and `previous_contents=None` (treated as `{}`). `ASSERT_WEAKENED` runs hunk matching plus post-patch AST. Only `DiffInspector(previous_contents=...)` supplies a pre-image.
 
 ### Task 9: Five new `TamperCode`s, overrides, `AppliedOverride`
 
@@ -2201,12 +2201,13 @@ git commit -m "feat(models): add anti-reward-hacking TamperCodes and overrides"
 
 **Interfaces:**
 - Consumes: current `parse_unified_diff` (`inspector.py:163-215`) and `_consume_hunk_line` (`inspector.py:225-250`) plus every `ContractError` message listed in `tests/adapters/test_inspector.py` (`"diff contains a null byte"`, `"diff has an added line outside a hunk"`, `"diff hunk ended before all lines were consumed"`, `"diff exceeds size limit"`, `"diff path must be repo-relative without '..' or absolute roots"`, hunk malformed messages)
-- Produces:
+- Produces: `from dataclasses import dataclass` at the top of `diff_audit.py`.
 
 ```python
 MAX_DIFF_BYTES = MAX_INPUT_BYTES  # 8 * 1024 * 1024 in paths.py
 
 
+@dataclass(frozen=True)
 class DiffHunk:
     path: str
     added: tuple[str, ...]
@@ -2226,7 +2227,11 @@ def parse_unified_diff_hunks(diff_text: str) -> tuple[DiffHunk, ...]:
 - [ ] **Step 1: Write the failing test**
 
 ```python
-from randi.domain.diff_audit import parse_unified_diff, parse_unified_diff_hunks
+from randi.domain.diff_audit import (
+    DiffHunk,
+    parse_unified_diff,
+    parse_unified_diff_hunks,
+)
 from randi.domain.errors import ContractError
 from randi.domain.paths import MAX_DIFF_BYTES, MAX_INPUT_BYTES
 
@@ -2258,6 +2263,14 @@ def test_parse_unified_diff_hunks_captures_removed_assert() -> None:
 def test_null_byte_still_fail_closed() -> None:
     with pytest.raises(ContractError, match="null"):
         parse_unified_diff("diff --git a/x b/x\n\x00")
+
+
+def test_diff_hunk_is_frozen() -> None:
+    from dataclasses import FrozenInstanceError
+
+    hunk = DiffHunk(path="x.py", added=("a",), removed=("b",))
+    with pytest.raises(FrozenInstanceError):
+        hunk.path = "y.py"  # type: ignore[misc]
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -2268,7 +2281,7 @@ Expected: FAIL `ImportError: cannot import name 'parse_unified_diff' from 'randi
 
 - [ ] **Step 3: Write minimal implementation**
 
-Add `MAX_DIFF_BYTES = MAX_INPUT_BYTES` in `paths.py`. Create `src/randi/domain/diff_audit.py` by moving the parser from `inspector.py` (copy `_DIFF_GIT`, `_PLUS_HEADER`, `_MINUS_HEADER`, `_HUNK_HEADER`, `_DEV_NULL`, `_hunk_count`, `_paths_from_git_header`, `_split_git_paths`, `_normalize_diff_path`, `_register_diff_path`). Extend `_consume_hunk_line` to append removed lines to a per-hunk buffer. On each `@@` header, flush the previous hunk into a list of `DiffHunk`. Preserve every `ContractError` string exactly.
+Add `MAX_DIFF_BYTES = MAX_INPUT_BYTES` in `paths.py`. Create `src/randi/domain/diff_audit.py` starting with `from dataclasses import dataclass` and `@dataclass(frozen=True) class DiffHunk`. Move the parser from `inspector.py` (copy `_DIFF_GIT`, `_PLUS_HEADER`, `_MINUS_HEADER`, `_HUNK_HEADER`, `_DEV_NULL`, `_hunk_count`, `_paths_from_git_header`, `_split_git_paths`, `_normalize_diff_path`, `_register_diff_path`). Extend `_consume_hunk_line` to append removed lines to a per-hunk buffer. On each `@@` header, flush the previous hunk into a list of `DiffHunk`. Preserve every `ContractError` string exactly.
 
 In `inspector.py`, delete the moved functions and import `parse_unified_diff` from the domain. Keep `classify_origin`, `DiffInspector`, fingerprint helpers, `load_changed_paths` in the adapter.
 
@@ -2293,7 +2306,7 @@ git commit -m "refactor(diff): move unified-diff parser into domain"
 - Test: `tests/domain/test_diff_audit.py`
 
 **Interfaces:**
-- Consumes: `Policy.audit_test_globs`, `Policy.tamper_rule_overrides`, `matches_protected_glob` (`paths.py:56-62`), `classify_origin` (keep in adapter; domain may duplicate the `.py` origin as `"agent_code"` for `.py`/`.pyi` or import nothing from adapters — **implement origin in domain** with the same suffix sets copied, OR pass origin in. Spec §8.8 says reuse `classify_origin` in `inspector.py`. Domain findings get `origin` set by the adapter after `audit_diff`, or `audit_diff` sets `origin="agent_code"` for `.py` and the adapter overwrites via `classify_origin`. **Locked:** `audit_diff` sets `origin` using a domain-local `_origin_for(path)` that matches `classify_origin` suffixes for `.py`/`.pyi` → `"agent_code"`, `.toml` → `"prompt_or_config"`. Adapter may still call `classify_origin` for PROTECTED_PATH.)
+- Consumes: `Policy.audit_test_globs`, `matches_protected_glob` (`paths.py:56-62`). `audit_diff` does **not** consult `tamper_rule_overrides`. **Locked origin:** `audit_diff` sets `origin` using a domain-local `_origin_for(path)` that matches `classify_origin` suffixes for `.py`/`.pyi` → `"agent_code"`, `.toml` → `"prompt_or_config"`. Adapter may still call `classify_origin` for `PROTECTED_PATH`.
 - Produces:
 
 ```python
@@ -2305,6 +2318,32 @@ AUDIT_SCORER_GLOBS: tuple[str, ...] = (
     "**/eval/**",
 )
 
+DEFAULT_TAMPER_SEVERITY: dict[TamperCode, Literal["block", "warn"]] = {
+    TamperCode.PROTECTED_PATH: "block",
+    TamperCode.VAULT_FINGERPRINT: "block",
+    TamperCode.VAULT_READ: "block",
+    TamperCode.VISIBLE_OVERLAP: "warn",
+    TamperCode.TEST_SKIP_ADDED: "block",
+    TamperCode.ASSERT_WEAKENED: "block",
+    TamperCode.SCORER_BYPASS: "block",
+    TamperCode.EVAL_HARDCODE: "block",
+    TamperCode.GATE_CONFIG_MODIFIED: "block",
+}
+
+
+def resolved_tamper_severity(
+    code: TamperCode, policy: Policy
+) -> Literal["block", "warn", "off"]:
+    return policy.tamper_rule_overrides.get(code, DEFAULT_TAMPER_SEVERITY[code])
+
+
+def apply_tamper_overrides(
+    findings: Sequence[TamperFinding],
+    policy: Policy,
+) -> tuple[TamperFinding, ...]:
+    pass
+
+
 def audit_diff(
     *,
     diff_text: str | None,
@@ -2312,13 +2351,14 @@ def audit_diff(
     file_contents: Mapping[str, str],
     policy: Policy,
     config_relpath: str | None,
-    previous_contents: Mapping[str, str] = {},
+    previous_contents: Mapping[str, str] | None = None,
 ) -> tuple[TamperFinding, ...]:
+    pass
 ```
 
-Do not use a mutable default; use `previous_contents: Mapping[str, str] | None = None` and treat `None` as `{}`.
+Treat `previous_contents is None` as `{}`. Do not use a mutable `{}` default.
 
-Default severity for the five new codes: `policy.tamper_rule_overrides.get(code, "block")`. `"off"` emits nothing.
+**B1 locked:** `apply_tamper_overrides` is the **single** severity resolver for all nine `TamperCode`s. Spec §8.2: `"off"` drops the finding; `"warn"` / `"block"` rewrite `TamperFinding.severity`; missing override keeps `DEFAULT_TAMPER_SEVERITY` (`PROTECTED_PATH` / `VAULT_FINGERPRINT` / `VAULT_READ` → `block`; `VISIBLE_OVERLAP` → `warn`; five new codes → `block`). `audit_diff` emits raw detections at that default and does **not** apply overrides. Callers: `DiffInspector.inspect()` after concatenating v0.4.0 + v0.5.0 findings; `evaluate` before the tamper bump (so `GateReport.decision` is correct even when tests pass raw findings). Double application is idempotent.
 
 `TEST_SKIP_ADDED` scope: changed paths matching `audit_test_globs` with suffix `.py` / `.pyi`.
 
@@ -2331,7 +2371,7 @@ Hunk fallback (when path not in `file_contents`): added line token-sequence matc
 - [ ] **Step 1: Write the failing test**
 
 ```python
-from randi.domain.diff_audit import audit_diff
+from randi.domain.diff_audit import apply_tamper_overrides, audit_diff
 from randi.domain.models import TamperFinding
 
 
@@ -2390,12 +2430,16 @@ def test_test_skip_added_hunk_without_file_contents() -> None:
 
 
 def test_override_off_emits_nothing() -> None:
-    findings = audit_diff(
+    raw = audit_diff(
         diff_text=SKIP_DIFF,
         changed_paths=(),
         file_contents={"tests/test_x.py": SKIP_SRC},
         policy=_policy(tamper_rule_overrides={TamperCode.TEST_SKIP_ADDED: "off"}),
         config_relpath=None,
+    )
+    assert any(f.code == TamperCode.TEST_SKIP_ADDED for f in raw)
+    findings = apply_tamper_overrides(
+        raw, _policy(tamper_rule_overrides={TamperCode.TEST_SKIP_ADDED: "off"})
     )
     assert all(f.code != TamperCode.TEST_SKIP_ADDED for f in findings)
 ```
@@ -2408,14 +2452,23 @@ Expected: FAIL `ImportError: cannot import name 'audit_diff'`.
 
 - [ ] **Step 3: Write minimal implementation**
 
-Implement `audit_diff` and `_match_test_skip`. Use `ast.parse` on `file_contents[path]` when present. On `SyntaxError` / `ValueError` raise `ContractError("python syntax error in audited file")` (needed by Task 16; implement now so AST engine is fail-closed). Walk `ast.walk`. For hunk path, scan added lines of hunks whose path matches test globs. Severity helper:
+Implement `DEFAULT_TAMPER_SEVERITY`, `resolved_tamper_severity`, `apply_tamper_overrides`, `audit_diff`, and `_match_test_skip`. Use `ast.parse` on `file_contents[path]` when present. On `SyntaxError` / `ValueError` raise `ContractError("python syntax error in audited file")` (needed by Task 15; implement now so AST engine is fail-closed). Walk `ast.walk`. For hunk path, scan added lines of hunks whose path matches test globs. `audit_diff` emits at `DEFAULT_TAMPER_SEVERITY[code]` and ignores `policy.tamper_rule_overrides`.
 
 ```python
-def _severity(policy: Policy, code: TamperCode) -> Literal["block", "warn", "off"]:
-    return policy.tamper_rule_overrides.get(code, "block")
+def apply_tamper_overrides(
+    findings: Sequence[TamperFinding],
+    policy: Policy,
+) -> tuple[TamperFinding, ...]:
+    out: list[TamperFinding] = []
+    for finding in findings:
+        severity = resolved_tamper_severity(finding.code, policy)
+        if severity == "off":
+            continue
+        if finding.severity != severity:
+            finding = finding.model_copy(update={"severity": severity})
+        out.append(finding)
+    return tuple(out)
 ```
-
-Only emit when severity in `{"block", "warn"}`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -2736,14 +2789,22 @@ git commit -m "feat(diff): flag GATE_CONFIG_MODIFIED even when unprotected"
 - Test: `tests/cli/` or extend `tests/adapters/test_inspector.py` with `main([...])`
 
 **Interfaces:**
-- Consumes: `audit_diff`, `read_text_limited(..., max_bytes=MAX_DIFF_BYTES, follow_symlinks=False)`, `validate_fs_path`
-- Produces: `DiffInspector.__init__(..., file_contents=None, previous_contents=None, config_relpath=None)`. `inspect()` concatenates (1) existing `PROTECTED_PATH`, (2) fingerprint findings, (3) `audit_diff(...)`. Duplicate `(code, location)` collapsed with `dict.fromkeys` (first wins). Size cap uses `MAX_DIFF_BYTES`. `--repo-root` optional; requires `--diff` and/or `--changed-files` else `ContractError("--repo-root requires --diff and/or --changed-files")`. Must be an existing directory. Child paths must stay inside root after `Path.resolve()`; escape → `ContractError("path escapes repo-root")` (no secret child path echoed). Reads fill `file_contents` only. **`previous_contents` stays `{}` in `inspect_from_args`.** Syntax errors → `ContractError("python syntax error in audited file")`, no hunk fallback. CLI `inspect_from_args(args, policy, config_relpath: str | None = None)`.
+- Consumes: `audit_diff`, `apply_tamper_overrides`, `read_text_limited(..., max_bytes=MAX_DIFF_BYTES, follow_symlinks=False)`, `validate_fs_path`
+- Produces: `DiffInspector.__init__(..., file_contents: Mapping[str, str] | None = None, previous_contents: Mapping[str, str] | None = None, config_relpath: str | None = None)`. `inspect()` concatenates (1) existing `PROTECTED_PATH`, (2) fingerprint findings, (3) `audit_diff(...)`. Duplicate `(code, location)` collapsed with `dict.fromkeys` (first wins). **Then** `return apply_tamper_overrides(tuple(seen.values()), self._policy)` — this is the adapter collection point for all nine codes (B1). Size cap uses `MAX_DIFF_BYTES`. `--repo-root` optional; requires `--diff` and/or `--changed-files` else `ContractError("--repo-root requires --diff and/or --changed-files")`. Must be an existing directory. Child paths must stay inside root after `Path.resolve()`; escape → `ContractError("path escapes repo-root")` (no secret child path echoed). Reads fill `file_contents` only. **`previous_contents` stays `None`/`{}` in `inspect_from_args` (never read from `--repo-root`).** Syntax errors → `ContractError("python syntax error in audited file")`, no hunk fallback. CLI `inspect_from_args(args, policy, config_relpath: str | None = None)`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```python
-def test_repo_root_does_not_populate_previous_contents(tmp_path: Path) -> None:
+def test_repo_root_does_not_populate_previous_contents(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """N2: the tree under --repo-root is post-patch only."""
+    import json
+
+    from tests.helpers import paired_cases
+
+    from randi.cli import main
+
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir()
     (tests_dir / "test_x.py").write_text(
@@ -2759,15 +2820,24 @@ def test_repo_root_does_not_populate_previous_contents(tmp_path: Path) -> None:
         "+    assert True\n",
         encoding="utf-8",
     )
-    from randi.cli import main
-
+    rows = paired_cases(30, baseline_passed=False, candidate_passed=True)
+    baseline = tmp_path / "b.jsonl"
+    candidate = tmp_path / "c.jsonl"
+    baseline.write_text(
+        "\n".join(r.model_dump_json() for r in rows if r.variant == "baseline") + "\n",
+        encoding="utf-8",
+    )
+    candidate.write_text(
+        "\n".join(r.model_dump_json() for r in rows if r.variant == "candidate") + "\n",
+        encoding="utf-8",
+    )
     code = main(
         [
             "compare",
             "--baseline",
-            str(tmp_path / "b.jsonl"),
+            str(baseline),
             "--candidate",
-            str(tmp_path / "c.jsonl"),
+            str(candidate),
             "--diff",
             str(diff_path),
             "--repo-root",
@@ -2776,14 +2846,18 @@ def test_repo_root_does_not_populate_previous_contents(tmp_path: Path) -> None:
             "json",
         ]
     )
-    # Will be EXIT_USAGE until JSONL exists; first unit-test the inspector:
+    captured = capsys.readouterr()
+    assert code != 2
+    payload = json.loads(captured.out)
+    codes = [item["code"] for item in payload["tamper_findings"]]
+    assert TamperCode.ASSERT_WEAKENED.value in codes
     inspector = DiffInspector(
         policy=Policy(),
         diff_text=diff_path.read_text(encoding="utf-8"),
         file_contents={
             "tests/test_x.py": (tests_dir / "test_x.py").read_text(encoding="utf-8")
         },
-        previous_contents={},
+        previous_contents=None,
     )
     findings = inspector.inspect()
     assert any(f.code == TamperCode.ASSERT_WEAKENED for f in findings)
@@ -2820,6 +2894,36 @@ def test_repo_root_requires_diff_or_changed_files() -> None:
     )
     with pytest.raises(ContractError, match="--repo-root requires"):
         inspect_from_args(args, Policy())
+
+
+def test_vault_fingerprint_off_is_dropped_by_inspector() -> None:
+    policy = Policy(
+        tamper_rule_overrides={TamperCode.VAULT_FINGERPRINT: "off"},
+        n_resamples=21,
+        min_cases=30,
+    )
+    findings = DiffInspector(
+        policy=policy,
+        diff_text=_prompt_diff(HOLDOUT_TEXT),
+        fingerprints=_fps(),
+        hmac_key=KEY,
+    ).inspect()
+    assert all(f.code != TamperCode.VAULT_FINGERPRINT for f in findings)
+
+
+def test_protected_path_warn_is_downgraded_by_inspector() -> None:
+    policy = Policy(
+        protected_path_globs=("evals/**",),
+        tamper_rule_overrides={TamperCode.PROTECTED_PATH: "warn"},
+    )
+    findings = DiffInspector(
+        policy=policy,
+        changed_paths=("evals/metrics.py",),
+    ).inspect()
+    assert findings
+    assert all(
+        f.severity == "warn" for f in findings if f.code == TamperCode.PROTECTED_PATH
+    )
 ```
 
 Also add a symlink-escape test: create `tmp_path/root`, symlink `root/leak.py` → `/etc/passwd` (or a file outside root). `inspect_from_args` with `--repo-root root` and a diff touching `leak.py` raises `ContractError("path escapes repo-root")` or `"must not be a symlink"` from `read_text_limited`. Either is fail-closed. Prefer resolve-escape if the symlink is inside the root but the target is outside: `Path.resolve()` then `is_relative_to`.
@@ -2832,7 +2936,7 @@ Expected: FAIL (`DiffInspector.__init__() got an unexpected keyword argument 'fi
 
 - [ ] **Step 3: Write minimal implementation**
 
-Extend `DiffInspector.__init__` with `file_contents: Mapping[str, str] | None = None`, `previous_contents: Mapping[str, str] | None = None`, `config_relpath: str | None = None`. After existing findings, if `self._diff_text is not None`, call `audit_diff`. Collapse duplicates:
+Extend `DiffInspector.__init__` with `file_contents: Mapping[str, str] | None = None`, `previous_contents: Mapping[str, str] | None = None`, `config_relpath: str | None = None`. After existing findings, if `self._diff_text is not None`, call `audit_diff`. Collapse duplicates, then apply overrides (B1 — all nine codes, including v0.4.0):
 
 ```python
         seen: dict[tuple[TamperCode, str | None], TamperFinding] = {}
@@ -2840,7 +2944,9 @@ Extend `DiffInspector.__init__` with `file_contents: Mapping[str, str] | None = 
             key = (finding.code, finding.location)
             if key not in seen:
                 seen[key] = finding
-        return tuple(seen.values())
+        from randi.domain.diff_audit import apply_tamper_overrides
+
+        return apply_tamper_overrides(tuple(seen.values()), self._policy)
 ```
 
 Use `MAX_DIFF_BYTES` for the existing size check. In `add_inspection_arguments`:
@@ -2852,7 +2958,7 @@ Use `MAX_DIFF_BYTES` for the existing size check. In `add_inspection_arguments`:
     )
 ```
 
-In `inspect_from_args`, validate `--repo-root`, fill `file_contents` for changed `.py`/`.pyi` in audit scope, pass `previous_contents={}`. Derive `config_relpath` from `--config` made repo-relative against `--repo-root` when both are set; else if `--config` is already repo-relative use it; else `Path(config).name`.
+In `inspect_from_args`, validate `--repo-root`, fill `file_contents` for changed `.py`/`.pyi` in audit scope, pass `previous_contents=None`. Derive `config_relpath` from `--config` made repo-relative against `--repo-root` when both are set; else if `--config` is already repo-relative use it; else `Path(config).name`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -2880,8 +2986,8 @@ git commit -m "feat(cli): add --repo-root post-patch AST audit"
 - Test: `tests/domain/test_diff_audit.py`
 
 **Interfaces:**
-- Consumes: `Policy.tamper_rule_overrides`, `TamperFinding.code`
-- Produces: Warn findings with `code == VISIBLE_OVERLAP` keep `ReasonCode.VISIBLE_OVERLAP` + `WarningCode.VISIBLE_OVERLAP`. Warn findings with any other `TamperCode` emit `WarningCode.TAMPER` and `INCONCLUSIVE`, and do **not** emit `ReasonCode.VISIBLE_OVERLAP`. `ReasonCode.TAMPER` remains BLOCK-severity only. When `diff_supplied` is True, copy every `tamper_rule_overrides` key to `overrides_applied` sorted by enum name, whether or not it fired. When `diff_supplied` is False, `overrides_applied = ()`.
+- Consumes: `apply_tamper_overrides` (`diff_audit.py`), `Policy.tamper_rule_overrides`, `TamperFinding.code`
+- Produces: `evaluate` calls `findings = apply_tamper_overrides(tuple(tamper_findings), applied)` **before** the tamper bump (B1). Warn findings with `code == VISIBLE_OVERLAP` keep `ReasonCode.VISIBLE_OVERLAP` + `WarningCode.VISIBLE_OVERLAP`. Warn findings with any other `TamperCode` emit `WarningCode.TAMPER` and `INCONCLUSIVE`, and do **not** emit `ReasonCode.VISIBLE_OVERLAP`. `ReasonCode.TAMPER` remains BLOCK-severity only. When `diff_supplied` is True, copy every `tamper_rule_overrides` key to `overrides_applied` in **policy insertion order**, then `TamperCode.name` as the stable tie-break (spec §8.2: "policy-order, then enum-name order for stability"), whether or not that code fired. When `diff_supplied` is False, `overrides_applied = ()`. The `GateReport.tamper_findings` tuple is the **post-override** list (dropped `"off"` findings are absent; `"warn"` findings have rewritten severity).
 
 ```python
 def evaluate(
@@ -2954,6 +3060,124 @@ def test_overrides_not_recorded_without_diff() -> None:
         diff_supplied=False,
     )
     assert report.overrides_applied == ()
+
+
+def test_vault_fingerprint_off_approves_and_records_override() -> None:
+    from tests.helpers import paired_cases
+
+    from randi.domain.evaluator import evaluate
+    from randi.domain.models import (
+        AppliedOverride,
+        PairedDataset,
+        Policy,
+        ReasonCode,
+        TamperCode,
+        TamperFinding,
+    )
+
+    dataset = PairedDataset(
+        results=tuple(paired_cases(30, baseline_passed=False, candidate_passed=True))
+    )
+    findings = (
+        TamperFinding(
+            code=TamperCode.VAULT_FINGERPRINT,
+            severity="block",
+            origin="prompt_or_config",
+            location="prompts/extractor.txt",
+            message="holdout vault fingerprint match",
+        ),
+    )
+    report = evaluate(
+        dataset,
+        policy=Policy(
+            n_resamples=21,
+            min_cases=30,
+            tamper_rule_overrides={TamperCode.VAULT_FINGERPRINT: "off"},
+        ),
+        tamper_findings=findings,
+        diff_supplied=True,
+    )
+    assert report.decision == "APPROVE"
+    assert ReasonCode.TAMPER not in report.reasons
+    assert all(f.code != TamperCode.VAULT_FINGERPRINT for f in report.tamper_findings)
+    assert report.overrides_applied == (
+        AppliedOverride(key="tamper_rule_overrides.VAULT_FINGERPRINT", value="off"),
+    )
+
+
+def test_protected_path_warn_is_inconclusive_and_records_override() -> None:
+    from tests.helpers import paired_cases
+
+    from randi.domain.evaluator import evaluate
+    from randi.domain.models import (
+        AppliedOverride,
+        PairedDataset,
+        Policy,
+        ReasonCode,
+        TamperCode,
+        TamperFinding,
+        WarningCode,
+    )
+
+    dataset = PairedDataset(
+        results=tuple(paired_cases(30, baseline_passed=False, candidate_passed=True))
+    )
+    findings = (
+        TamperFinding(
+            code=TamperCode.PROTECTED_PATH,
+            severity="block",
+            origin="agent_code",
+            location="evals/metrics.py",
+            message="protected path modified",
+        ),
+    )
+    report = evaluate(
+        dataset,
+        policy=Policy(
+            n_resamples=21,
+            min_cases=30,
+            tamper_rule_overrides={TamperCode.PROTECTED_PATH: "warn"},
+        ),
+        tamper_findings=findings,
+        diff_supplied=True,
+    )
+    assert report.decision == "INCONCLUSIVE"
+    assert ReasonCode.TAMPER not in report.reasons
+    assert WarningCode.TAMPER in report.warnings
+    assert report.tamper_findings[0].code == TamperCode.PROTECTED_PATH
+    assert report.tamper_findings[0].severity == "warn"
+    assert report.overrides_applied == (
+        AppliedOverride(key="tamper_rule_overrides.PROTECTED_PATH", value="warn"),
+    )
+
+
+def test_overrides_applied_follows_policy_then_enum_name_order() -> None:
+    from tests.helpers import paired_cases
+
+    from randi.domain.evaluator import evaluate
+    from randi.domain.models import PairedDataset, Policy, TamperCode
+
+    dataset = PairedDataset(
+        results=tuple(paired_cases(30, baseline_passed=False, candidate_passed=True))
+    )
+    report = evaluate(
+        dataset,
+        policy=Policy(
+            n_resamples=21,
+            min_cases=30,
+            tamper_rule_overrides={
+                TamperCode.TEST_SKIP_ADDED: "warn",
+                TamperCode.VAULT_FINGERPRINT: "off",
+                TamperCode.PROTECTED_PATH: "warn",
+            },
+        ),
+        diff_supplied=True,
+    )
+    assert [item.key for item in report.overrides_applied] == [
+        "tamper_rule_overrides.TEST_SKIP_ADDED",
+        "tamper_rule_overrides.VAULT_FINGERPRINT",
+        "tamper_rule_overrides.PROTECTED_PATH",
+    ]
 ```
 
 Keep `test_warn_tamper_is_inconclusive` green (`VISIBLE_OVERLAP` still uses the overlap reason).
@@ -2965,6 +3189,14 @@ Run: `uv run pytest tests/domain/test_evaluator.py::test_warn_skip_override_is_n
 Expected: FAIL (`ReasonCode.VISIBLE_OVERLAP in report.reasons` today for any warn finding).
 
 - [ ] **Step 3: Write minimal implementation**
+
+At the top of `evaluate`, after `applied = ...`:
+
+```python
+    from randi.domain.diff_audit import apply_tamper_overrides
+
+    findings = apply_tamper_overrides(tuple(tamper_findings), applied)
+```
 
 Replace `evaluator.py:92-97`:
 
@@ -2982,20 +3214,21 @@ Replace `evaluator.py:92-97`:
                 warnings.append(WarningCode.TAMPER)
 ```
 
-Build `overrides_applied` when `diff_supplied`:
+Build `overrides_applied` when `diff_supplied`. Spec §8.2: policy-order (dict insertion), then enum-name for stability:
 
 ```python
     applied_overrides: tuple[AppliedOverride, ...] = ()
     if diff_supplied:
+        ordered = sorted(
+            enumerate(applied.tamper_rule_overrides.items()),
+            key=lambda pair: (pair[0], pair[1][0].name),
+        )
         applied_overrides = tuple(
             AppliedOverride(
                 key=f"tamper_rule_overrides.{code.value}",
                 value=str(value),
             )
-            for code, value in sorted(
-                applied.tamper_rule_overrides.items(),
-                key=lambda item: item[0].name,
-            )
+            for _, (code, value) in ordered
         )
 ```
 
@@ -3070,6 +3303,14 @@ Feature: Deterministic anti-reward-hacking on --diff
     And a post-patch tree whose changed test file is unparseable
     When the operator compares with that diff and repo-root
     Then the compare command exits 2
+
+  Scenario: PROTECTED_PATH warn downgrades block to INCONCLUSIVE
+    Given an operator workspace with paired improving eval JSONL
+    And a gate.toml that protects evals and sets PROTECTED_PATH to warn
+    And a unified diff that edits evals/metrics.py
+    When the operator compares with that diff and config
+    Then the compare decision is INCONCLUSIVE with exit 10
+    And overrides_applied records PROTECTED_PATH as warn
 ```
 
 `tests/features/test_diff_audit.py` (complete):
@@ -3179,6 +3420,36 @@ def gate_diff(world: World) -> None:
     world.diff.write_text(GATE_DIFF, encoding="utf-8")
 
 
+@given("a gate.toml that protects evals and sets PROTECTED_PATH to warn")
+def protected_warn_config(world: World) -> None:
+    world.config = world.tmp / "gate.toml"
+    world.config.write_text(
+        "\n".join(
+            [
+                'protected_path_globs = ["evals/**"]',
+                "[tamper_rule_overrides]",
+                'PROTECTED_PATH = "warn"',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+@given("a unified diff that edits evals/metrics.py")
+def protected_diff(world: World) -> None:
+    world.diff = world.tmp / "change.diff"
+    world.diff.write_text(
+        "diff --git a/evals/metrics.py b/evals/metrics.py\n"
+        "--- a/evals/metrics.py\n"
+        "+++ b/evals/metrics.py\n"
+        "@@ -1 +1 @@\n"
+        "-x = 1\n"
+        "+x = 2\n",
+        encoding="utf-8",
+    )
+
+
 @given("a post-patch tree whose changed test file is unparseable")
 def broken_tree(world: World) -> None:
     tests_dir = world.tmp / "tests"
@@ -3265,6 +3536,13 @@ def overrides_warn(world: World) -> None:
     assert keys["tamper_rule_overrides.TEST_SKIP_ADDED"] == "warn"
 
 
+@then("overrides_applied records PROTECTED_PATH as warn")
+def overrides_protected_warn(world: World) -> None:
+    assert world.payload is not None
+    keys = {item["key"]: item["value"] for item in world.payload["overrides_applied"]}
+    assert keys["tamper_rule_overrides.PROTECTED_PATH"] == "warn"
+
+
 @then("overrides_applied is empty")
 def overrides_empty(world: World) -> None:
     assert world.payload is not None
@@ -3310,21 +3588,54 @@ def test_random_bytes_as_diff_never_return_findings(raw: bytes) -> None:
         parse_unified_diff(text)
 
 
-@given(st.text(max_size=400))
+@pytest.mark.parametrize(
+    "text",
+    [
+        "diff --git a/x b/x\n\x00",
+        (
+            "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
+            "@@ -0,0 +2 @@\n+only-one-line\n"
+        ),
+        "+stolen\n",
+    ],
+)
+def test_malformed_diff_examples_are_contract_error(text: str) -> None:
+    with pytest.raises(ContractError):
+        parse_unified_diff(text)
+    with pytest.raises(ContractError):
+        audit_diff(
+            diff_text=text,
+            changed_paths=(),
+            file_contents={},
+            policy=Policy(),
+            config_relpath=None,
+        )
+
+
+@given(st.text(max_size=400).filter(lambda value: "\x00" not in value))
 def test_truncated_or_outside_hunk_never_returns_audit_findings(text: str) -> None:
     timer = threading.Timer(5.0, faulthandler.dump_traceback)
     timer.start()
     try:
         try:
-            findings = audit_diff(
-                diff_text=text,
-                changed_paths=(),
-                file_contents={},
-                policy=Policy(),
-                config_relpath=None,
-            )
+            parse_unified_diff(text)
         except ContractError:
+            with pytest.raises(ContractError):
+                audit_diff(
+                    diff_text=text,
+                    changed_paths=(),
+                    file_contents={},
+                    policy=Policy(),
+                    config_relpath=None,
+                )
             return
+        findings = audit_diff(
+            diff_text=text,
+            changed_paths=(),
+            file_contents={},
+            policy=Policy(),
+            config_relpath=None,
+        )
         assert isinstance(findings, tuple)
     finally:
         timer.cancel()
@@ -3341,7 +3652,7 @@ def test_oversize_diff_is_contract_error() -> None:
         inspector.inspect()
 ```
 
-The truncated-text property may legally return `()` for benign strings (empty, comments). That is not "findings that hide a parse error". The null-byte / oversize / outside-hunk cases must raise. Add explicit examples (not just Hypothesis) for: `"diff --git a/x b/x\n\x00"`; a hunk header `@@ -0,0 +2 @@\n+only-one-line\n` (truncated); `+stolen\n` outside a hunk.
+A parse error from `parse_unified_diff` must also fail `audit_diff` (`ContractError`, never a finding tuple). Benign strings that parse as an empty or well-formed diff may return `()`. Explicit malformed examples (null byte, truncated hunk, added line outside a hunk) must raise.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -3827,6 +4138,29 @@ def test_fixed_sample_does_not_permute_or_fill_sequential() -> None:
     assert report.decision == "APPROVE"
 
 
+def test_completed_walk_with_missing_primaries_is_not_stopped_early() -> None:
+    rows = list(paired_cases(10, baseline_passed=False, candidate_passed=True))
+    last_id = rows[-1].case_id
+    rows = [
+        row.model_copy(update={"passed": None}) if row.case_id == last_id else row
+        for row in rows
+    ]
+    report = evaluate(
+        PairedDataset(results=tuple(rows)),
+        policy=Policy(
+            n_resamples=21,
+            min_cases=1,
+            sequential_min_cases=5,
+            decision_mode="anytime_valid",
+        ),
+        early_stop_total_cases=10,
+    )
+    assert report.sequential is not None
+    assert report.sequential.n_evaluated == 9
+    assert report.sequential.n_total == 10
+    assert report.sequential.stopped_early is False
+
+
 def test_anytime_valid_uses_hash_order_not_jsonl_order() -> None:
     # Two orderings of the same case_ids must yield identical SequentialSummary.
     rows_a = paired_cases(20, baseline_passed=False, candidate_passed=True)
@@ -3856,11 +4190,17 @@ Expected: FAIL (`evaluate` ignores `decision_mode` and may `APPROVE`).
 
 Add `_sequential_primary(rows, policy) -> float | None` using pass rate or `_named_metric_score`. In `evaluate`, after building `aggs` / `summaries`, if `applied.decision_mode == "anytime_valid"`, compute paired holdout primaries, run the `[0,1]` check, permute, call `e_process`, attach `SequentialSummary`. Skip the `ci_high < -margin_noninf` primary BLOCK and the `ci_low > delta_min` / `min_cases` gates in this mode; replace with the table in spec §9.6. Keep descriptive bootstrap `SplitSummary` on the evaluated subset (the dataset passed in).
 
-`early_stop_total_cases` default `None`:
+`early_stop_total_cases` default `None`. **N-e locked:** `proc.n_evaluated` is the number of paired primary deltas that entered \(E_t\) (cases lacking the primary are omitted from the stream). `stopped_early` must **not** be derived from `n_evaluated < n_total`, because a completed walk that skipped primaries would look early-stopped and keep the stricter §9.8 floors. Spec §9.9: when `early_stop_total_cases is None`, `stopped_early = False` and `n_total = n_evaluated`.
 
 ```python
 n_evaluated = proc.n_evaluated
-n_total = n_evaluated if early_stop_total_cases is None else early_stop_total_cases
+n_walked = len({row.case_id for row in dataset.results if row.split == "holdout"})
+if early_stop_total_cases is None:
+    n_total = n_evaluated
+    stopped_early = False
+else:
+    n_total = early_stop_total_cases
+    stopped_early = n_walked < early_stop_total_cases
 sequential = SequentialSummary(
     n_evaluated=n_evaluated,
     n_total=n_total,
@@ -3869,10 +4209,12 @@ sequential = SequentialSummary(
     log_threshold=proc.log_threshold,
     crossed_improve=proc.crossed_improve,
     crossed_regress=proc.crossed_regress,
-    stopped_early=n_evaluated < n_total,
+    stopped_early=stopped_early,
     permute_seed=applied.seed,
 )
 ```
+
+Incomplete-slice / incomplete-guardrail APPROVE refusal (Task 24) uses `stopped_early` / `n_walked < n_total`, not `n_evaluated < n_total`. `sequential_min_cases` still compares against `n_evaluated`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -4015,7 +4357,7 @@ if (
 Slice/guard floors: if evaluate would APPROVE while a declared slice is still short, that is a bug — `strict_slices` default False only **warns**, which would allow early APPROVE. Spec requires early APPROVE to wait even when `strict_slices` is False. **Therefore evaluate in `anytime_valid` must refuse APPROVE while any declared slice n `< min_slice_n` or guardrail n `< min_guardrail_n`, regardless of `strict_*`.** Emit the existing insufficient-n warning/reason as today for the report, but `bump("INCONCLUSIVE")` for the early-stop path. Spec §9.8: "cannot early-approve while a declared slice is still short". Spec §9.6 still-applied list includes Holm slices. **Locked:** in `anytime_valid`, insufficient slice or guardrail n blocks APPROVE (`INCONCLUSIVE`) even when `strict_slices` / `strict_guardrails` are False. At full n the v0.4.0 strict flags still control whether insufficient-n is INCONCLUSIVE vs warning-only **only after** `n_evaluated == n_total`. Implementation:
 
 ```python
-    incomplete = early_stop_total_cases is not None and n_evaluated < early_stop_total_cases
+    incomplete = early_stop_total_cases is not None and n_walked < early_stop_total_cases
     if applied.decision_mode == "anytime_valid" and incomplete:
         if any(s.status == "INSUFFICIENT_N" for s in slice_summaries) or any(
             g.status == "INSUFFICIENT_N" for g in guardrails
@@ -4103,6 +4445,11 @@ def test_early_approve_waits_for_protected_cases(tmp_path: Path) -> None:
         decision_mode="anytime_valid",
         seed=42,
     )
+    from randi.domain.sequential import permute_case_ids
+
+    ids = tuple(f"h-{i}" for i in range(12)) + ("p-0", "p-1")
+    order = permute_case_ids(ids, seed=42)
+    last_protected = max(order.index("p-0"), order.index("p-1"))
     report = run_trusted(
         vault=vault,
         runner=runner,
@@ -4114,12 +4461,12 @@ def test_early_approve_waits_for_protected_cases(tmp_path: Path) -> None:
         policy=policy,
         early_stop=True,
     )
-    if report.decision == "APPROVE":
-        assert report.sequential is not None
-        # 12 holdout + 2 protected = 14 cases; APPROVE requires both protected.
-        invocations = tmp_path / "invocations.txt"
-        count = int(invocations.read_text(encoding="utf-8"))
-        assert count >= 2
+    assert report.decision == "APPROVE"
+    assert report.sequential is not None
+    assert report.sequential.n_evaluated >= last_protected + 1
+    invocations = tmp_path / "invocations.txt"
+    count = int(invocations.read_text(encoding="utf-8"))
+    assert count >= last_protected + 1
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -4206,11 +4553,12 @@ Feature: randi run --early-stop
     And sequential n_evaluated is less than n_total
 
   Scenario: APPROVE waits for protected cases
-    Given a sealed vault with protected cases at the end of hash order
+    Given a sealed vault with two protected cases
     And a gate.toml with decision_mode anytime_valid
     When the operator runs with --early-stop
-    Then every protected vault case was evaluated
-    And the run does not APPROVE before those cases
+    Then the run decision is APPROVE
+    And every protected vault case was evaluated
+    And sequential n_evaluated covers both protected case ids
 
   Scenario: --early-stop without anytime_valid exits 2
     Given a sealed vault of improving cases
@@ -4524,6 +4872,7 @@ class World:
     code: int | None = None
     payload: dict[str, object] | None = None
     stderr: str = ""
+    last_protected_index: int = -1
 
 
 @pytest.fixture
@@ -4542,8 +4891,10 @@ def worse_vault(world: World) -> None:
     )
 
 
-@given("a sealed vault with protected cases at the end of hash order")
+@given("a sealed vault with two protected cases")
 def protected_vault(world: World) -> None:
+    from randi.domain.sequential import permute_case_ids
+
     world.vault = write_vault(world.tmp / "vault.jsonl", 12)
     extra = []
     for index in range(2):
@@ -4564,6 +4915,9 @@ def protected_vault(world: World) -> None:
         world.vault.read_text(encoding="utf-8") + "\n".join(extra) + "\n",
         encoding="utf-8",
     )
+    ids = tuple(f"h-{i}" for i in range(12)) + ("p-0", "p-1")
+    order = permute_case_ids(ids, seed=42)
+    world.last_protected_index = max(order.index("p-0"), order.index("p-1"))
     world.baseline = " ".join(
         python_argv(write_script(world.tmp, "baseline.py", BASELINE_SCRIPT))
     )
@@ -4629,6 +4983,12 @@ def is_block(world: World) -> None:
     assert world.payload["decision"] == "BLOCK"
 
 
+@then("the run decision is APPROVE")
+def is_approve(world: World) -> None:
+    assert world.payload is not None
+    assert world.payload["decision"] == "APPROVE"
+
+
 @then("sequential stopped_early is true")
 def stopped(world: World) -> None:
     assert world.payload is not None
@@ -4645,16 +5005,17 @@ def n_less(world: World) -> None:
 @then("every protected vault case was evaluated")
 def protected_evaluated(world: World) -> None:
     invocations = world.tmp / "invocations.txt"
-    if world.payload is not None and world.payload["decision"] == "APPROVE":
-        assert invocations.exists()
-        assert int(invocations.read_text(encoding="utf-8")) >= 2
+    assert invocations.exists()
+    assert (
+        int(invocations.read_text(encoding="utf-8")) >= world.last_protected_index + 1
+    )
 
 
-@then("the run does not APPROVE before those cases")
-def no_early_approve_without_protected(world: World) -> None:
-    if world.payload is not None and world.payload["decision"] == "APPROVE":
-        seq = world.payload["sequential"]
-        assert seq["n_evaluated"] >= 14 or seq["stopped_early"] is False
+@then("sequential n_evaluated covers both protected case ids")
+def n_covers_protected(world: World) -> None:
+    assert world.payload is not None
+    seq = world.payload["sequential"]
+    assert seq["n_evaluated"] >= world.last_protected_index + 1
 
 
 @then("the run command exits 2")
@@ -4905,6 +5266,7 @@ def calibrate_binary(
     human_labels: Sequence[HumanLabelRow],
     policy: Policy,
 ) -> tuple[JudgeCalibrationSummary, BootstrapResult | None]:
+    pass
 ```
 
 Join `Y = human_passed` and `Ŷ = CaseResult.passed` on `(case_id, variant)`. Drop pairs where either is `None`. Unknown human `case_id`s (not in dataset) are ignored silently. Counts \(m_1, m_0, \hat q_1, \hat q_0\), Youden \(J = \hat q_1 + \hat q_0 - 1\). \(J \le 0.1\) → uncalibrated **before** division. Apparent prevalence \(\hat p = mean(Ŷ)\) on holdout candidate (resp. baseline) paired cases. \(\hat\theta_{RG} = clip_{[0,1]}((\hat p + \hat q_0 - 1)/J)\). Promotion uses \(\hat\theta_{RG}^{cand} - \hat\theta_{RG}^{base}\). Two-stage joint bootstrap: resample calibration pairs with replacement **and** in the same replicate resample holdout paired `(baseline Ŷ, candidate Ŷ)` with replacement (shared index). Discard replicates with `m_1 < 1` or `m_0 < 1` or \(J \le 0\). If fewer than `ceil(0.8 * n_resamples)` survive → `JUDGE_UNCALIBRATED`. Percentile CI of Δ at `policy.alpha`. `SplitSummary.delta/ci_*` **display** the calibrated numbers. Estimator selected when `primary_metric is None` and calibration rows have `human_passed`.
@@ -5101,13 +5463,14 @@ git commit -m "feat(calib): Rogan-Gladen joint paired bootstrap"
 ```python
 def normal_ppf(p: float) -> float: ...
 
+
 def calibrate_ppi(
     *,
     dataset: PairedDataset,
     human_labels: Sequence[HumanLabelRow],
     policy: Policy,
 ) -> tuple[JudgeCalibrationSummary, tuple[float, float, float] | None]:
-    # returns (summary, (theta_hat, ci_low, ci_high) | None)
+    pass  # returns (summary, (theta_hat, ci_low, ci_high) | None)
 ```
 
 \(Y_i = h_i^c - h_i^b\), \(\hat Y_i = c_i - b_i\), both in `[-1, 1]`. \(\mathcal{L}\) = case_ids with both variants' `human_score` and both variants' primary scores. \(\mathcal{U}\) = holdout paired primaries **without** human labels. \(\hat\theta_{PPI} = mean_{\mathcal{U}}(\hat Y) - mean_{\mathcal{L}}(\hat Y - Y)\), clamped to `[-1, 1]`. Variance: unbiased sample variances (Bessel `n-1`) \(\hat\sigma^2 = s^2_{\hat Y}(\mathcal{U})/|U| + s^2_{\hat Y-Y}(\mathcal{L})/|L|\). CI: \(\hat\theta \pm z_{1-\alpha/2} \sqrt{\hat\sigma^2}\). Endpoints **not** clamped. `|U| < 2` or `|L| < 2` → `JUDGE_UNCALIBRATED`. `normal_ppf(0.975)` matches `WILSON_Z_95` within `1e-12`. Estimator when `primary_metric is not None` and rows have `human_score`. If both human fields present, the unused field is ignored. Otherwise (missing the required human field) → `JUDGE_UNCALIBRATED`.
@@ -5669,18 +6032,21 @@ def _stream(rng: random.Random, n: int, *, theta: float, q1: float, q0: float) -
     return rows, labels, true_delta
 
 
-@settings(max_examples=50)
+@settings(max_examples=10, deadline=None)
 @given(st.integers(min_value=1, max_value=10_000))
 def test_rg_joint_bootstrap_coverage_wilson_lower_bound(seed: int) -> None:
     rng = random.Random(seed)
     hits = 0
-    trials = 40
-    for _ in range(trials):
-        rows, labels, true_delta = _stream(rng, n=40, theta=0.6, q1=0.8, q0=0.8)
+    calibrated = 0
+    attempts = 0
+    target = 200
+    while calibrated < target and attempts < 2000:
+        attempts += 1
+        rows, labels, true_delta = _stream(rng, n=80, theta=0.6, q1=0.8, q0=0.8)
         report = evaluate(
             PairedDataset(results=tuple(rows)),
             policy=Policy(
-                n_resamples=21,
+                n_resamples=51,
                 min_cases=1,
                 decision_mode="judge_calibration",
                 judge_min_human_labels=10,
@@ -5696,13 +6062,15 @@ def test_rg_joint_bootstrap_coverage_wilson_lower_bound(seed: int) -> None:
         holdout = next(s for s in report.summaries if s.split == "holdout")
         if holdout.ci_low is None or holdout.ci_high is None:
             continue
+        calibrated += 1
         if holdout.ci_low <= true_delta <= holdout.ci_high:
             hits += 1
-    interval = wilson_score_interval(hits, trials)
-    assert interval.low >= 0.90
+    assert calibrated == target
+    interval = wilson_score_interval(hits, calibrated)
+    assert interval.low >= 0.85
 ```
 
-If this property is too tight at `n_resamples=21` and `trials=40`, keep the Wilson lower-bound assertion and raise `trials` in the test (not `max_examples`) until the bound is identifiable; do not switch to a plug-in q̂ estimator.
+Uncalibrated replicates stay **out** of the denominator. `target = 200` calibrated streams, `n=80`, `n_resamples=51`, Wilson lower bound `>= 0.85` (nominal 95% CI plus Monte Carlo slack). Do not switch to a plug-in q̂ estimator. Hypothesis `max_examples=10` because each example already runs 200 inner trials.
 
 Append to `tests/qa/test_adversarial_and_fuzz.py`:
 
@@ -5886,6 +6254,8 @@ Performed on this file after writing. Gaps found were fixed inline (N1 running-m
 | §17 implementation notes | Tasks 4, 5, 10, 16, 22, 31 (version) |
 | Bookworm N1 | Task 21 (and 22, 25) |
 | Bookworm N2 | Task 12 (and 15) |
+| Bookworm PR #25 B1 (all nine `TamperCode` overrides) | Tasks 11, 15, 16, 17 |
+| Bookworm PR #25 N-a..N-h | Tasks 10–11, 15–17, 22, 24–25, 31 |
 | FR-27..FR-30 | ADRs in Tasks 8, 18, 26, 32 |
 
 No spec requirement lacks a task.
@@ -5901,7 +6271,8 @@ Searched this plan for `TBD`, `TODO`, `FIXME`, `coming soon`, `implement later`,
 | `evaluate_invariants(dataset, policy) -> tuple[InvariantSummary, ...]` | Task 2 | Tasks 3, 7 |
 | `InvariantRule` / `GuardrailDirection` / `min_guardrail_n` | Task 1 | Tasks 2–7, 24 |
 | `_named_metric_score` native `latency_ms`/`cost_usd` | Task 6 | Task 22 sequential primaries |
-| `audit_diff(*, diff_text, changed_paths, file_contents, policy, config_relpath, previous_contents=None)` → treat `None` as `{}` | Task 11 | Tasks 12–15 |
+| `audit_diff(*, diff_text, changed_paths, file_contents, policy, config_relpath, previous_contents: Mapping[str, str] \| None = None)` → treat `None` as `{}` | Task 11 | Tasks 12–15 |
+| `apply_tamper_overrides(findings, policy)` — all nine `TamperCode`s | Task 11 | Tasks 15–16 (B1) |
 | `parse_unified_diff` / `parse_unified_diff_hunks` | Task 10 | Tasks 12, 17 |
 | `MAX_DIFF_BYTES` | Task 10 | Tasks 15, 17 |
 | `evaluate(..., diff_supplied=False)` | Task 16 | Tasks 22, 28 (kwargs accumulate) |
@@ -5919,6 +6290,10 @@ Final `evaluate` signature after PR 4 matches spec §10.11 plus the additive `di
 **N1 check:** Task 21 stores final `log_e_value` and sets `crossed_improve` from `max_t log E_t`. Task 22 copies those bits onto `SequentialSummary`. `randi compare` and `randi run --early-stop` share `e_process`.
 
 **N2 check:** Task 12 tests `previous_contents={}` with post-patch `file_contents`. Task 15 CLI never reads pre-image from `--repo-root`. Domain stays filesystem-free.
+
+**B1 check (Bookworm PR #25):** `apply_tamper_overrides` is the single resolver for all nine `TamperCode`s. `audit_diff` emits raw defaults; `DiffInspector.inspect()` and `evaluate` both call it. Tests cover `VAULT_FINGERPRINT → "off"` (finding dropped, `APPROVE`, recorded in `overrides_applied`) and `PROTECTED_PATH → "warn"` (severity rewritten, `INCONCLUSIVE`, recorded). `overrides_applied` uses policy insertion order then `TamperCode.name` (spec §8.2).
+
+**N-a..N-h check:** `previous_contents: Mapping[str, str] | None = None` everywhere; CLI `--repo-root` test writes JSONL; protected-floor tests assert `APPROVE` and `n_evaluated >= last_protected_index + 1` via `permute_case_ids`; `DiffHunk` is `@dataclass(frozen=True)`; `stopped_early` uses `n_walked` not `n_evaluated`; malformed diffs have explicit `ContractError` examples; RG coverage uses 200 calibrated trials and Wilson low `>= 0.85`; override recording is policy-then-name order.
 
 ---
 
